@@ -49,3 +49,8 @@ pub mod sealable_counter;
 pub mod service_slot;
 pub mod sync;
 pub mod thread_affine;
+
+/// Compiles and runs the README examples as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
