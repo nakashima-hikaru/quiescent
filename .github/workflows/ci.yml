@@ -1,0 +1,196 @@
+name: CI
+
+"on":
+    push:
+        branches: [main]
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    quality:
+        name: Lint, docs, tooling and package
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Set up uv and Python
+              uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  version: "0.13.6"
+                  python-version: "3.15"
+                  enable-cache: true
+                  cache-dependency-glob: tools/uv.lock
+
+            - name: Install development tools
+              uses: taiki-e/install-action@c0490f106137e0aeeac1aa8d0309826fda08c18d
+              with:
+                  tool: just@1.58.0,cargo-deny@0.20.2
+                  fallback: none
+
+            - name: Restore Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  key: quality
+                  cache-bin: false
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
+
+            - name: Check Python tooling
+              run: just python-check
+
+            - name: Reject unreviewed direct panic boundaries
+              run: just panic-boundaries
+
+            - name: Check formatting
+              run: just fmt
+
+            - name: Clippy
+              run: just clippy
+
+            - name: Build API documentation
+              run: just doc
+
+            - name: Audit dependencies
+              run: just deny
+
+            - name: Build the registry archive
+              run: just package-check
+
+    test:
+        name: Test (${{ matrix.name }})
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: linux
+                      os: ubuntu-latest
+                    - name: macos
+                      os: macos-latest
+                    - name: windows-x64
+                      os: windows-latest
+                    - name: windows-x86
+                      os: windows-latest
+                      target: i686-pc-windows-msvc
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Add 32-bit target
+              if: matrix.target != ''
+              run: rustup target add ${{ matrix.target }}
+
+            - name: Restore Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  key: test-${{ matrix.name }}
+                  cache-bin: false
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
+
+            - name: Run tests
+              shell: bash
+              run: cargo test --all-features --locked ${TARGET:+--target "$TARGET"}
+              env:
+                  TARGET: ${{ matrix.target }}
+
+    typestate:
+        name: Capability typestate fixtures
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Set up uv and Python
+              uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  version: "0.13.6"
+                  python-version: "3.15"
+                  enable-cache: true
+                  cache-dependency-glob: tools/uv.lock
+
+            - name: Fetch Cargo dependencies for offline checks
+              run: cargo fetch --locked
+
+            - name: Compile valid and invalid callers
+              run: uv run --project tools --locked python -B -m quiescent_tools.check_typestate --jobs 2
+
+    miri:
+        name: Miri regression tests
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Install just
+              uses: taiki-e/install-action@c0490f106137e0aeeac1aa8d0309826fda08c18d
+              with:
+                  tool: just@1.58.0
+                  fallback: none
+
+            - name: Install Miri
+              run: just miri-setup
+
+            - name: Restore Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+              with:
+                  key: miri
+                  cache-targets: false
+                  cache-bin: false
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
+
+            - name: Run Miri under Stacked and Tree Borrows
+              run: just miri
+
+    verus:
+        name: Verus formal verification
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Set up uv and Python
+              uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+              with:
+                  version: "0.13.6"
+                  python-version: "3.15"
+                  enable-cache: true
+                  cache-dependency-glob: tools/uv.lock
+
+            - name: Install Just
+              uses: taiki-e/install-action@c0490f106137e0aeeac1aa8d0309826fda08c18d
+              with:
+                  tool: just@1.58.0
+                  fallback: none
+
+            - name: Install Verus
+              run: |
+                  ./tools/install_verus.sh "${RUNNER_TEMP}/quiescent-verus"
+                  echo "${RUNNER_TEMP}/quiescent-verus" >> "$GITHUB_PATH"
+
+            - name: Audit Verus TCB compliance
+              run: just verus-audit
+
+            - name: Verify all Verus proof targets
+              run: uv run --project tools --locked python -B -m quiescent_tools.check_verus_refinement --jobs 2 --threads 2

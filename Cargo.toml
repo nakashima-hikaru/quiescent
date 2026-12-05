@@ -1,0 +1,51 @@
+[package]
+name = "quiescent"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nakashima-hikaru/quiescent"
+description = "Sealable admission gates, drain barriers, and ownership primitives for quiescent shutdown"
+readme = "README.md"
+keywords = ["concurrency", "shutdown", "drain", "quiescence", "sync"]
+categories = ["concurrency", "rust-patterns"]
+include = ["/src/**", "/examples/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[dependencies]
+crossbeam-utils = "0.8.23"
+parking_lot = "0.13.0"
+smallvec = "1.16"
+triomphe = { version = "0.1.17", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+static_assertions = "1.1.0"
+
+[target.'cfg(not(all(target_os = "windows", target_arch = "x86")))'.dev-dependencies]
+loom = "0.7.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+unsafe_op_in_unsafe_fn = "deny"
+raw_borrows_via_references = "deny"
+unused_must_use = "deny"
+linker_messages = "deny"
+dangling_pointers_from_locals = "deny"
+integer_to_ptr_transmutes = "deny"
+unsafe_attr_outside_unsafe = "deny"
+ffi_unwind_calls = "deny"
+unreachable_pub = "deny"
+
+[lints.cargo]
+unused_dependencies = "deny"
+
+[lints.clippy]
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+mem_forget = "deny"
+clone_on_ref_ptr = "deny"
+cast_ptr_alignment = "deny"
+as_pointer_underscore = "deny"
+large_stack_arrays = "deny"

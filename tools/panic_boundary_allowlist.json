@@ -1,0 +1,106 @@
+[
+  {
+    "path": "src/rollback.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn miri_rollback_consumes_the_owner_even_if_it_panics",
+    "code": "let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(guard)));",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes a deliberate fixed panic and checks that the rollback action and payload destructor each ran once."
+  },
+  {
+    "path": "src/service_slot.rs",
+    "context": "# [ cfg ( test ) ] mod tests",
+    "code": "use std::panic::{AssertUnwindSafe, catch_unwind};",
+    "count": 1,
+    "category": "test",
+    "reason": "Test-only import; each direct test call is separately inventoried by function, source context, and occurrence count."
+  },
+  {
+    "path": "src/service_slot.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn initialization_panic_is_retained_and_wakes_waiters",
+    "code": "catch_unwind(AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes the fixed string initialization panic escaping an intentionally propagating slot API."
+  },
+  {
+    "path": "src/service_slot.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn replaceable_slot_precommit_panic_leaves_active_and_inactive_intact",
+    "code": "let result = catch_unwind(AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes the fixed string precommit panic and checks both slots remain valid."
+  },
+  {
+    "path": "src/service_slot.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn shutdown_panic_retains_runtime_as_teardown_fault",
+    "code": "let result = catch_unwind(AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes the fixed string shutdown panic and checks the retained teardown-fault state."
+  },
+  {
+    "path": "src/panic.rs",
+    "context": "fn catch_no_unwind",
+    "code": "contain_panic(std::panic::catch_unwind(operation))",
+    "count": 1,
+    "category": "implementation",
+    "reason": "The sole shared consuming implementation immediately passes the raw result to contain_panic."
+  },
+  {
+    "path": "src/rotating_read_domain.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn miri_callback_panic_keeps_generation_pending_across_apis",
+    "code": "use std::panic::{AssertUnwindSafe, catch_unwind};",
+    "count": 1,
+    "category": "test",
+    "reason": "Test-only import; the direct panic observation in this function is separately inventoried."
+  },
+  {
+    "path": "src/rotating_read_domain.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn miri_callback_panic_keeps_generation_pending_across_apis",
+    "code": "let result = catch_unwind(AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes a fixed string callback panic and verifies pending-generation recovery across maintenance APIs."
+  },
+  {
+    "path": "src/rotating_read_domain.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn miri_first_batch_drops_unlocked_if_second_quiescence_stage_panics",
+    "code": "use std::panic::{AssertUnwindSafe, catch_unwind};",
+    "count": 1,
+    "category": "test",
+    "reason": "Test-only import; the direct panic observation in this function is separately inventoried."
+  },
+  {
+    "path": "src/rotating_read_domain.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn miri_first_batch_drops_unlocked_if_second_quiescence_stage_panics",
+    "code": "let result = catch_unwind(AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes fixed string barrier/callback panics and verifies retained result destruction occurs after releasing the transition lock."
+  },
+  {
+    "path": "src/rotating_read_domain/transition/retirement.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn miri_registration_capacity_panic_retains_incoming_owners",
+    "code": "let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes the deliberate capacity-overflow panic and verifies append-only admission retains incoming owners before any queue mutation."
+  },
+  {
+    "path": "src/rotating_read_domain/transition/retirement.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn miri_registration_panic_retains_all_registered_owners",
+    "code": "let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes a deliberate fixed-string registration callback panic and checks that already registered owners remain queued until drained disposal."
+  },
+  {
+    "path": "src/drain_gate.rs",
+    "context": "# [ cfg ( test ) ] mod tests / # [ test ] fn abandoning_registered_wait_clears_notification",
+    "code": "let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {",
+    "count": 1,
+    "category": "test",
+    "reason": "Observes the fixed test-only string panic after arming the wait bit to verify its unwind cleanup."
+  }
+]
