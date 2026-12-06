@@ -285,6 +285,23 @@ impl<Q: RetirementStorage, const N: usize> RotatingRetirementDomain<Q, N> {
         )
     }
 
+    /// Test-only hook that pauses registration after it loads the current
+    /// generation and before it acquires that generation's queue lock.
+    #[cfg(test)]
+    fn register_retired_with_hook<R>(
+        &self,
+        after_generation_load: impl Fn(GenerationIndex),
+        register: impl FnOnce(GenerationIndex, RetirementRegistration<'_, Q>) -> R,
+    ) -> R {
+        self.domain.register_retired(
+            |generation| {
+                after_generation_load(generation);
+                self.queues[generation.index()].lock()
+            },
+            |generation, queue| register(generation, RetirementRegistration::new(queue)),
+        )
+    }
+
     /// Enters the currently published generation.
     #[inline]
     pub fn enter(&self, stripe: usize) -> Result<RotatingReadPermit<'_, N>, DomainClosed> {
@@ -948,6 +965,59 @@ mod tests {
         resume_tx.send(()).unwrap();
         assert!(reader.join().unwrap());
         reclaimer.join().unwrap();
+    }
+
+    #[test]
+    fn register_retired_racing_rotation_is_not_lost() {
+        let domain = Arc::new(RotatingRetirementDomain::<Vec<usize>, 2>::new());
+        let (loaded_tx, loaded_rx) = mpsc::sync_channel(0);
+        let (resume_tx, resume_rx) = mpsc::sync_channel(0);
+        let (rotated_tx, rotated_rx) = mpsc::sync_channel(0);
+
+        let enqueuer_domain = Arc::clone(&domain);
+        let enqueuer = std::thread::spawn(move || {
+            let first_load = Cell::new(true);
+            enqueuer_domain.register_retired_with_hook(
+                |generation| {
+                    if first_load.replace(false) {
+                        loaded_tx.send(generation).unwrap();
+                        resume_rx.recv().unwrap();
+                    }
+                },
+                |generation, mut queue| {
+                    queue.append(42);
+                    generation
+                },
+            )
+        });
+
+        let initial = loaded_rx.recv().unwrap();
+        assert_eq!(initial.index(), 0);
+
+        let rotating_domain = Arc::clone(&domain);
+        let rotator = std::thread::spawn(move || {
+            let (pending, current) = rotating_domain.quiesce().unwrap();
+            assert!(pending.is_none());
+            rotated_tx.send(current.into_inner()).unwrap();
+        });
+
+        let drained = rotated_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("rotation must publish the next generation");
+        assert!(drained.is_empty());
+
+        resume_tx.send(()).unwrap();
+        let registered_generation = enqueuer.join().unwrap();
+        rotator.join().unwrap();
+
+        assert_eq!(registered_generation.index(), 1);
+        assert_eq!(domain.queue_len(initial), 0);
+        assert_eq!(domain.queue_len(registered_generation), 1);
+
+        let closed = domain.seal_and_wait();
+        let [first, second] = closed.take_queues();
+        assert!(first.into_inner().is_empty());
+        assert_eq!(second.into_inner(), vec![42]);
     }
 
     #[test]
