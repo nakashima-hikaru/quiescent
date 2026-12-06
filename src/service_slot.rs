@@ -14,11 +14,11 @@ use crate::drain_gate::{
 use crate::published_owner::PublishedOwner;
 use crate::sync::{Condvar, Mutex};
 use std::marker::PhantomData;
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
 use transaction::{PublishedServiceOwner, QuarantinedServiceOwner};
-use triomphe::Arc;
 
 /// Number of reader stripes for the generation service slot.
 pub(crate) const SERVICE_READER_STRIPES: usize = DEFAULT_STRIPE_COUNT;
@@ -37,8 +37,13 @@ pub enum ServiceFault<E> {
 #[non_exhaustive]
 /// Returned when a [`GenerationServiceSlot`] operation cannot proceed.
 pub enum ServiceSlotError<E> {
-    /// The slot is not armed, or is being sealed.
+    /// The slot is closed (not armed) or is being sealed.
     Closed,
+    /// The slot is not in a state that permits this lifecycle transition
+    /// (for example, calling [`GenerationServiceSlot::arm`] when already armed
+    /// or active, or calling [`GenerationServiceSlot::disarm`] after
+    /// initialization has started).
+    InvalidState,
     /// An earlier initialization or shutdown callback failed.
     Fault(ServiceFault<E>),
 }
@@ -67,6 +72,7 @@ enum GenerationServiceState<C, R, E> {
 }
 
 /// A non-owning read capability over one published generation service.
+#[must_use = "retain the read guard while accessing the published service"]
 pub struct GenerationServiceRead<'slot, R> {
     pointer: NonNull<R>,
     permit: StripedDrainPermit<'slot, SERVICE_READER_STRIPES>,
@@ -90,10 +96,22 @@ impl<R> GenerationServiceRead<'_, R> {
 }
 
 /// The same read capability with an externally guaranteed slot lifetime.
+#[must_use = "retain the detached read guard while accessing the published service"]
 pub struct DetachedGenerationServiceRead<R> {
     pointer: NonNull<R>,
     _permit: DetachedStripedDrainPermit<SERVICE_READER_STRIPES>,
 }
+
+// SAFETY: read guards provide only shared `&R` access while their drain permit
+// keeps the allocation alive; sharing or sending across threads requires `R: Sync`.
+unsafe impl<R: Sync> Send for GenerationServiceRead<'_, R> {}
+// SAFETY: `&GenerationServiceRead<R>` only exposes `&R`.
+unsafe impl<R: Sync> Sync for GenerationServiceRead<'_, R> {}
+// SAFETY: detached read guards provide only shared `&R` access while their
+// detached permit keeps the allocation alive; sending requires `R: Sync`.
+unsafe impl<R: Sync> Send for DetachedGenerationServiceRead<R> {}
+// SAFETY: `&DetachedGenerationServiceRead<R>` only exposes `&R`.
+unsafe impl<R: Sync> Sync for DetachedGenerationServiceRead<R> {}
 
 impl<R> Deref for DetachedGenerationServiceRead<R> {
     type Target = R;
@@ -117,6 +135,7 @@ impl<R> Deref for GenerationServiceRead<'_, R> {
 }
 
 /// Ownership transferred out of a successfully sealed service slot.
+#[must_use = "handle or drop the sealed service ownership"]
 #[derive(Debug)]
 pub enum ServiceSeal<R, S> {
     /// No service was built before the slot was sealed.
@@ -144,7 +163,20 @@ mod transaction;
 #[cfg(test)]
 mod transaction_tests;
 
-/// Common state-machine kernel for a generation-scoped lazy service.
+/// A generation-scoped lazy service slot with deterministic quiescent reclaim.
+///
+/// Call [`arm`](Self::arm) to provide configuration, [`read`](Self::read) (or
+/// [`read_with_hook`](Self::read_with_hook)) to lazily build and borrow the
+/// service, and [`seal`](Self::seal) (or [`seal_with`](Self::seal_with)) to
+/// withdraw publication, wait for all readers to drain, and reclaim ownership.
+///
+/// # Fault retention on teardown
+///
+/// If a shutdown callback passed to [`seal_with`](Self::seal_with) returns an
+/// error or panics, the slot records a teardown fault and quarantines the
+/// drained service. Subsequent lifecycle calls return that fault, and dropping
+/// the slot leaks the quarantined service rather than running its destructor
+/// after a failed shutdown.
 pub struct GenerationServiceSlot<C, R, E> {
     published: AtomicPtr<R>,
     readers: StripedDrainGate<SERVICE_READER_STRIPES>,
@@ -171,8 +203,8 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
 
     /// Stores the configuration used to build the service on first read.
     ///
-    /// Fails with [`ServiceSlotError::Closed`] unless the slot is closed and has
-    /// no readers.
+    /// Fails with [`ServiceSlotError::InvalidState`] unless the slot is closed
+    /// and has no readers.
     pub fn arm(&self, config: C) -> Result<(), ServiceSlotError<E>> {
         let mut state = self.state.lock();
         if !matches!(*state, GenerationServiceState::Closed)
@@ -180,7 +212,7 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
             || self.readers.active() != 0
             || !self.published.load(Ordering::Acquire).is_null()
         {
-            return Err(ServiceSlotError::Closed);
+            return Err(ServiceSlotError::InvalidState);
         }
         *state = GenerationServiceState::Cold { config };
         self.changed.notify_all();
@@ -189,6 +221,9 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
 
     /// Discards the stored configuration, or a recorded initialization fault,
     /// before the service is built.
+    ///
+    /// Fails with [`ServiceSlotError::InvalidState`] if the service is already
+    /// initializing, ready, sealing, or in a teardown-faulted state.
     pub fn disarm(&self) -> Result<(), ServiceSlotError<E>> {
         let mut state = self.state.lock();
         match &*state {
@@ -201,7 +236,7 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
                 Ok(())
             }
             GenerationServiceState::Closed => Ok(()),
-            _ => Err(ServiceSlotError::Closed),
+            _ => Err(ServiceSlotError::InvalidState),
         }
     }
 
@@ -246,9 +281,21 @@ impl<C, R, E: Clone> GenerationServiceSlot<C, R, E> {
     /// Returns a read of the service, building it with `initialize` on first use.
     ///
     /// One caller runs `initialize`; concurrent callers wait for it.
+    /// Fails if the slot is closed or initialization fails or panics.
+    pub fn read(
+        &self,
+        initialize: impl FnOnce(C) -> Result<Box<R>, E>,
+    ) -> Result<GenerationServiceRead<'_, R>, ServiceSlotError<E>> {
+        self.read_with_hook(initialize, |_| {})
+    }
+
+    /// Returns a read of the service, building it with `initialize` on first use
+    /// and running `on_initialized` once before publication.
+    ///
+    /// One caller runs `initialize`; concurrent callers wait for it.
     /// `on_initialized` runs once after a successful build, before the service is
     /// published. Fails if the slot is closed or initialization fails or panics.
-    pub fn read(
+    pub fn read_with_hook(
         &self,
         initialize: impl FnOnce(C) -> Result<Box<R>, E>,
         on_initialized: impl FnOnce(&R),
@@ -264,10 +311,17 @@ impl<C, R, E: Clone> GenerationServiceSlot<C, R, E> {
 pub(crate) const NO_ACTIVE_LANE: u8 = 2;
 
 /// A non-owning read capability over a replaceable service.
+#[must_use = "retain the read guard while accessing the published service"]
 pub struct ReplaceableServiceRead<'slot, R> {
     pointer: NonNull<R>,
     _permit: StripedDrainPermit<'slot, SERVICE_READER_STRIPES>,
 }
+
+// SAFETY: read guards provide only shared `&R` access while their drain permit
+// keeps the allocation alive; sharing or sending across threads requires `R: Sync`.
+unsafe impl<R: Sync> Send for ReplaceableServiceRead<'_, R> {}
+// SAFETY: `&ReplaceableServiceRead<R>` only exposes `&R`.
+unsafe impl<R: Sync> Sync for ReplaceableServiceRead<'_, R> {}
 
 impl<R> Deref for ReplaceableServiceRead<'_, R> {
     type Target = R;
@@ -281,6 +335,7 @@ impl<R> Deref for ReplaceableServiceRead<'_, R> {
 }
 
 /// A retired service unlinked, drained, and transferred out of a replaceable slot.
+#[must_use = "handle or drop the retired service"]
 #[derive(Debug)]
 pub struct RetiredService<R> {
     runtime: Box<R>,
@@ -303,6 +358,13 @@ impl<R> Deref for RetiredService<R> {
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.runtime
+    }
+}
+
+impl<R> DerefMut for RetiredService<R> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.runtime
     }
 }
 
@@ -343,10 +405,6 @@ pub struct ReplaceableServiceSlot<R> {
     transition: Mutex<transaction::ReplaceableOwners<R>>,
     _runtime: PhantomData<R>,
 }
-
-/// Error indicating that a replaceable service slot failed its reset invariant check.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ResetError;
 
 impl<R> ReplaceableServiceSlot<R> {
     /// Creates an empty slot.
@@ -401,22 +459,18 @@ impl<R> ReplaceableServiceSlot<R> {
         callback(published.as_deref());
     }
 
-    /// Validates the reset invariant:
-    /// `active == NO_ACTIVE_LANE`, both lanes sealed, both lanes idle, both owners empty.
-    pub fn reset(&self) -> Result<(), ResetError> {
+    /// Returns whether no service is published and both lanes are sealed, idle,
+    /// and empty.
+    pub fn is_empty(&self) -> bool {
         let owners = self.transition.lock();
         if self.active.load(Ordering::Acquire) != NO_ACTIVE_LANE || !owners.is_empty() {
-            return Err(ResetError);
+            return false;
         }
-        for lane in &self.lanes {
-            if !lane.readers.is_sealed()
-                || lane.readers.active() != 0
-                || !lane.published.load(Ordering::Acquire).is_null()
-            {
-                return Err(ResetError);
-            }
-        }
-        Ok(())
+        self.lanes.iter().all(|lane| {
+            lane.readers.is_sealed()
+                && lane.readers.active() == 0
+                && lane.published.load(Ordering::Acquire).is_null()
+        })
     }
 }
 
@@ -425,14 +479,6 @@ impl<R> Default for ReplaceableServiceSlot<R> {
         Self::new()
     }
 }
-
-impl std::fmt::Display for ResetError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("replaceable service slot failed its reset invariant check")
-    }
-}
-
-impl std::error::Error for ResetError {}
 
 impl<E: std::fmt::Display> std::fmt::Display for ServiceFault<E> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -456,6 +502,9 @@ impl<E: std::fmt::Display> std::fmt::Display for ServiceSlotError<E> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Closed => formatter.write_str("service slot is closed"),
+            Self::InvalidState => {
+                formatter.write_str("service slot is not in a valid state for this operation")
+            }
             Self::Fault(fault) => std::fmt::Display::fmt(fault, formatter),
         }
     }
@@ -464,7 +513,7 @@ impl<E: std::fmt::Display> std::fmt::Display for ServiceSlotError<E> {
 impl<E: std::error::Error + 'static> std::error::Error for ServiceSlotError<E> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Closed => None,
+            Self::Closed | Self::InvalidState => None,
             Self::Fault(fault) => fault.source(),
         }
     }
@@ -525,7 +574,8 @@ impl<R> std::fmt::Debug for ReplaceableServiceSlot<R> {
 #[cfg(test)]
 mod tests {
     use super::{
-        GenerationServiceSlot, GenerationServiceState, ReplaceableServiceSlot, ServiceFault,
+        DetachedGenerationServiceRead, GenerationServiceRead, GenerationServiceSlot,
+        GenerationServiceState, ReplaceableServiceRead, ReplaceableServiceSlot, ServiceFault,
         ServiceSeal, ServiceSlotError,
     };
     use static_assertions::{assert_impl_all, assert_not_impl_any};
@@ -535,6 +585,13 @@ mod tests {
     assert_impl_all!(ReplaceableServiceSlot<u32>: Send, Sync);
     assert_impl_all!(ReplaceableServiceSlot<Cell<u32>>: Send);
     assert_not_impl_any!(ReplaceableServiceSlot<Cell<u32>>: Sync);
+
+    assert_impl_all!(GenerationServiceRead<'static, u32>: Send, Sync);
+    assert_not_impl_any!(GenerationServiceRead<'static, Cell<u32>>: Send, Sync);
+    assert_impl_all!(DetachedGenerationServiceRead<u32>: Send, Sync);
+    assert_not_impl_any!(DetachedGenerationServiceRead<Cell<u32>>: Send, Sync);
+    assert_impl_all!(ReplaceableServiceRead<'static, u32>: Send, Sync);
+    assert_not_impl_any!(ReplaceableServiceRead<'static, Cell<u32>>: Send, Sync);
 
     assert_impl_all!(GenerationServiceSlot<(), u32, ()>: Send, Sync);
     assert_impl_all!(GenerationServiceSlot<(), Cell<u32>, ()>: Send);
@@ -556,11 +613,9 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let slot = GenerationServiceSlot::<(), AtomicUsize, ()>::new();
         slot.arm(()).unwrap();
-        let read = slot
-            .read(|_| Ok(Box::new(AtomicUsize::new(4))), |_| {})
-            .unwrap();
+        let read = slot.read(|_| Ok(Box::new(AtomicUsize::new(4)))).unwrap();
         std::thread::scope(|scope| {
-            let sealer = scope.spawn(|| slot.seal(|| (), |_| Ok(())).unwrap());
+            let sealer = scope.spawn(|| slot.seal().unwrap());
             while !slot.readers.is_sealed() {
                 std::thread::yield_now();
             }
@@ -568,7 +623,7 @@ mod tests {
             // its transaction, but the outstanding capability remains valid.
             assert_eq!(read.fetch_add(1, Ordering::Relaxed), 4);
             drop(read);
-            let (runtime, ()) = sealer.join().unwrap().into_parts();
+            let runtime = sealer.join().unwrap();
             assert_eq!(runtime.unwrap().load(Ordering::Relaxed), 5);
         });
     }
@@ -577,15 +632,10 @@ mod tests {
     fn miri_replaceable_read_remains_valid_during_replacement_and_close() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let slot = ReplaceableServiceSlot::<AtomicUsize>::new();
-        slot.replace_with(Box::new(AtomicUsize::new(4)), |_, _| Ok::<_, ()>(()))
-            .unwrap();
+        slot.replace(AtomicUsize::new(4));
         let read = slot.read_if_ready().unwrap();
         std::thread::scope(|scope| {
-            let replacer = scope.spawn(|| {
-                slot.replace_with(Box::new(AtomicUsize::new(9)), |_, _| Ok::<_, ()>(()))
-                    .unwrap()
-                    .unwrap()
-            });
+            let replacer = scope.spawn(|| slot.replace(AtomicUsize::new(9)).unwrap());
             while !slot.lanes[0].readers.is_sealed() {
                 std::thread::yield_now();
             }
@@ -635,29 +685,31 @@ mod tests {
             if disarm {
                 slot.disarm().unwrap();
             } else {
-                slot.seal(
+                let _ = slot
+                    .seal_with(
+                        || {
+                            assert!(
+                                slot.state.try_lock().is_some(),
+                                "empty callback ran under the state lock"
+                            );
+                            assert!(slot.is_empty());
+                        },
+                        |_| Ok(()),
+                    )
+                    .unwrap();
+            }
+            let _ = slot
+                .seal_with(
                     || {
                         assert!(
                             slot.state.try_lock().is_some(),
-                            "empty callback ran under the state lock"
+                            "closed callback ran under the state lock"
                         );
                         assert!(slot.is_empty());
                     },
                     |_| Ok(()),
                 )
                 .unwrap();
-            }
-            slot.seal(
-                || {
-                    assert!(
-                        slot.state.try_lock().is_some(),
-                        "closed callback ran under the state lock"
-                    );
-                    assert!(slot.is_empty());
-                },
-                |_| Ok(()),
-            )
-            .unwrap();
         }
         assert_eq!(drops.load(Ordering::Relaxed), 2);
     }
@@ -695,13 +747,13 @@ mod tests {
             clones: Arc::clone(&clones),
         };
         slot.arm(()).unwrap();
-        assert!(slot.read(|_| Err(error()), |_| {}).is_err());
-        assert!(slot.read(|_| Ok(Box::new(())), |_| {}).is_err());
+        assert!(slot.read(|_| Err(error())).is_err());
+        assert!(slot.read(|_| Ok(Box::new(()))).is_err());
         slot.disarm().unwrap();
         slot.arm(()).unwrap();
-        drop(slot.read(|_| Ok(Box::new(())), |_| {}).unwrap());
-        assert!(slot.seal(|| (), |_| Err(error())).is_err());
-        assert!(slot.seal(|| (), |_| Ok(())).is_err());
+        drop(slot.read(|_| Ok(Box::new(()))).unwrap());
+        assert!(slot.seal_with(|| (), |_| Err(error())).is_err());
+        assert!(slot.seal_with(|| (), |_| Ok(())).is_err());
         assert_eq!(clones.load(Ordering::Relaxed), 4);
     }
 
@@ -711,13 +763,10 @@ mod tests {
         slot.arm(NonCopyConfig("moved once".to_owned()))
             .expect("service slot can be armed");
         let read = slot
-            .read(
-                |config| {
-                    assert_eq!(config.0, "moved once");
-                    Ok(Box::new(Service))
-                },
-                |_| {},
-            )
+            .read(|config| {
+                assert_eq!(config.0, "moved once");
+                Ok(Box::new(Service))
+            })
             .expect("service slot initializes from its moved config");
         std::hint::black_box(&*read);
     }
@@ -733,14 +782,11 @@ mod tests {
         let initializing = Arc::clone(&slot);
         let initializer = std::thread::spawn(move || {
             catch_unwind(AssertUnwindSafe(|| {
-                let _ = initializing.read(
-                    |_| -> Result<Box<Service>, TestError> {
-                        started_tx.send(()).unwrap();
-                        panic_rx.recv().unwrap();
-                        panic!("injected initializer panic");
-                    },
-                    |_| {},
-                );
+                let _ = initializing.read(|_| -> Result<Box<Service>, TestError> {
+                    started_tx.send(()).unwrap();
+                    panic_rx.recv().unwrap();
+                    panic!("injected initializer panic");
+                });
             }))
         });
         started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -750,7 +796,7 @@ mod tests {
         let waiting = Arc::clone(&slot);
         let waiter = std::thread::spawn(move || {
             let faulted = matches!(
-                waiting.read(|_| panic!("waiter must not initialize"), |_| {}),
+                waiting.read(|_| panic!("waiter must not initialize")),
                 Err(ServiceSlotError::Fault(ServiceFault::Panicked))
             );
             finished_tx.send(faulted).unwrap();
@@ -770,7 +816,7 @@ mod tests {
         assert!(enrolled, "reader must wait on the initializing state");
         assert!(woke.unwrap());
         assert!(matches!(
-            slot.read(|_| Ok(Box::new(Service)), |_| {}),
+            slot.read(|_| Ok(Box::new(Service))),
             Err(ServiceSlotError::Fault(ServiceFault::Panicked))
         ));
     }
@@ -780,10 +826,12 @@ mod tests {
         let slot = GenerationServiceSlot::<(), Service, TestError>::new();
         slot.arm(()).expect("service slot can be armed");
         let read = slot
-            .read(|_| Ok(Box::new(Service)), |_| {})
+            .read(|_| Ok(Box::new(Service)))
             .expect("service slot initializes");
         drop(read);
-        let sealed = slot.seal(|| (), |_| Ok(())).expect("service slot seals");
+        let sealed = slot
+            .seal_with(|| (), |_| Ok(()))
+            .expect("service slot seals");
         assert!(matches!(sealed, ServiceSeal::Present { .. }));
         assert!(slot.is_empty());
     }
@@ -793,11 +841,11 @@ mod tests {
         let slot = GenerationServiceSlot::<(), Service, TestError>::new();
         slot.arm(()).expect("service slot can be armed");
         let read = slot
-            .read(|_| Ok(Box::new(Service)), |_| {})
+            .read(|_| Ok(Box::new(Service)))
             .expect("service slot initializes");
         drop(read);
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let _ = slot.seal(
+            let _ = slot.seal_with(
                 || (),
                 |_| -> Result<(), TestError> { panic!("injected shutdown panic") },
             );
@@ -811,7 +859,7 @@ mod tests {
             } if matches!(fault.as_ref(), ServiceFault::Panicked)
         ));
         assert!(matches!(
-            slot.seal(|| (), |_| Ok(())),
+            slot.seal_with(|| (), |_| Ok(())),
             Err(ServiceSlotError::Fault(ServiceFault::Panicked))
         ));
     }
@@ -821,7 +869,7 @@ mod tests {
         let slot = ReplaceableServiceSlot::<String>::new();
         assert!(!slot.is_active());
         assert!(slot.read_if_ready().is_none());
-        assert!(slot.reset().is_ok());
+        assert!(slot.is_empty());
     }
 
     #[test]
@@ -830,8 +878,7 @@ mod tests {
 
         // 1st publish: empty -> lane 0
         let prev = slot
-            .replace_with(Box::new(10), |had_prev, old| {
-                assert!(!had_prev);
+            .replace_with(Box::new(10), |old| {
                 assert!(old.is_none());
                 Ok::<(), ()>(())
             })
@@ -842,8 +889,7 @@ mod tests {
 
         // 2nd publish: lane 0 -> lane 1
         let prev = slot
-            .replace_with(Box::new(20), |had_prev, old| {
-                assert!(had_prev);
+            .replace_with(Box::new(20), |old| {
                 assert_eq!(*old.unwrap(), 10);
                 Ok::<(), ()>(())
             })
@@ -854,8 +900,7 @@ mod tests {
 
         // 3rd publish: lane 1 -> lane 0 (ping-pong)
         let prev = slot
-            .replace_with(Box::new(30), |had_prev, old| {
-                assert!(had_prev);
+            .replace_with(Box::new(30), |old| {
                 assert_eq!(*old.unwrap(), 20);
                 Ok::<(), ()>(())
             })
@@ -868,11 +913,10 @@ mod tests {
     #[test]
     fn replaceable_slot_precommit_rollback() {
         let slot = ReplaceableServiceSlot::<u32>::new();
-        slot.replace_with(Box::new(100), |_, _| Ok::<(), &'static str>(()))
-            .unwrap();
+        slot.replace(100);
 
         let err = slot
-            .replace_with(Box::new(200), |_, _| Err::<(), &'static str>("rejected"))
+            .replace_with(Box::new(200), |_| Err::<(), &'static str>("rejected"))
             .unwrap_err();
         assert_eq!(err, "rejected");
 
@@ -881,8 +925,7 @@ mod tests {
 
         // Candidate lane can be reused cleanly afterwards
         let prev = slot
-            .replace_with(Box::new(300), |had_prev, old| {
-                assert!(had_prev);
+            .replace_with(Box::new(300), |old| {
                 assert_eq!(*old.unwrap(), 100);
                 Ok::<(), &'static str>(())
             })
@@ -895,11 +938,10 @@ mod tests {
     #[test]
     fn replaceable_slot_precommit_panic_leaves_active_and_inactive_intact() {
         let slot = ReplaceableServiceSlot::<u32>::new();
-        slot.replace_with(Box::new(100), |_, _| Ok::<(), ()>(()))
-            .unwrap();
+        slot.replace(100);
 
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let _ = slot.replace_with(Box::new(200), |_, _| -> Result<(), ()> {
+            let _ = slot.replace_with(Box::new(200), |_| -> Result<(), ()> {
                 panic!("precommit exploded");
             });
         }));
@@ -910,8 +952,7 @@ mod tests {
 
         // Inactive lane can still be used cleanly afterwards
         let prev = slot
-            .replace_with(Box::new(300), |had_prev, old| {
-                assert!(had_prev);
+            .replace_with(Box::new(300), |old| {
                 assert_eq!(*old.unwrap(), 100);
                 Ok::<(), ()>(())
             })
@@ -925,8 +966,7 @@ mod tests {
     fn replaceable_slot_concurrent_readers_and_drain() {
         use std::sync::Arc;
         let slot = Arc::new(ReplaceableServiceSlot::<u32>::new());
-        slot.replace_with(Box::new(1), |_, _| Ok::<(), ()>(()))
-            .unwrap();
+        slot.replace(1);
 
         let (reader_entered_tx, reader_entered_rx) = std::sync::mpsc::channel();
         let (release_reader_tx, release_reader_rx) = std::sync::mpsc::channel();
@@ -945,10 +985,7 @@ mod tests {
         let replacer_slot = Arc::clone(&slot);
         let (replacer_finished_tx, replacer_finished_rx) = std::sync::mpsc::channel();
         let replacer_handle = std::thread::spawn(move || {
-            let retired = replacer_slot
-                .replace_with(Box::new(2), |_, _| Ok::<(), ()>(()))
-                .unwrap()
-                .unwrap();
+            let retired = replacer_slot.replace(2).unwrap();
             assert_eq!(*retired, 1);
             replacer_finished_tx.send(()).unwrap();
         });
@@ -976,19 +1013,18 @@ mod tests {
     #[test]
     fn replaceable_slot_close_and_reset() {
         let slot = ReplaceableServiceSlot::<u32>::new();
-        slot.replace_with(Box::new(42), |_, _| Ok::<(), ()>(()))
-            .unwrap();
+        slot.replace(42);
 
-        let retired = slot.close().expect("close returns retired service");
+        let mut retired = slot.close().expect("close returns retired service");
         assert_eq!(*retired, 42);
+        *retired = 43;
+        assert_eq!(*retired.into_inner(), 43);
         assert!(!slot.is_active());
         assert!(slot.read_if_ready().is_none());
+        assert!(slot.is_empty());
 
-        assert!(slot.reset().is_ok());
-
-        // Can be re-opened with new service after reset
-        slot.replace_with(Box::new(84), |_, _| Ok::<(), ()>(()))
-            .unwrap();
+        // Can be re-opened with new service after close
+        slot.replace(84);
         assert_eq!(*slot.read_if_ready().unwrap(), 84);
     }
 }

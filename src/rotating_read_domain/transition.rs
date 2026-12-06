@@ -25,6 +25,12 @@ pub struct DrainedGeneration<'drain> {
 }
 
 impl DrainedGeneration<'_> {
+    /// Returns the generation that was drained.
+    #[must_use]
+    pub const fn generation(&self) -> GenerationIndex {
+        self.index
+    }
+
     /// Returns the retirement queue index only for the issuing domain.
     #[must_use]
     #[cfg(test)]
@@ -47,9 +53,24 @@ impl DrainedGeneration<'_> {
 ///     domain.seal_and_wait()
 /// };
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Copy)]
 pub struct ClosedDomain<'domain> {
-    _domain: std::marker::PhantomData<&'domain AtomicUsize>,
+    domain: &'domain AtomicUsize,
+}
+
+impl ClosedDomain<'_> {
+    /// Returns whether this closure observation was issued by `domain`.
+    pub fn belongs_to<const N: usize>(&self, domain: &RotatingReadDomain<N>) -> bool {
+        std::ptr::eq(self.domain, &domain.current)
+    }
+}
+
+impl std::fmt::Debug for ClosedDomain<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ClosedDomain")
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) struct LockedDomain<'domain, const N: usize> {
@@ -271,10 +292,10 @@ impl<const N: usize> RotatingReadDomain<N> {
     ///
     /// The transition lock remains held while `operation` runs. Subsystems
     /// must use this callback to drain retired work before another rotation is
-    /// allowed. If a polled transition is pending, its callback runs first,
-    /// then the generation current at this call is rotated and drained. The
-    /// fixed result slots retain both batches without allocating or dropping
-    /// either callback result while the transition lock is held.
+    /// allowed. If an earlier transition left a generation pending (for
+    /// example after a callback panic), its callback runs first and is returned
+    /// in the first tuple element; then the current generation is rotated and
+    /// drained and returned in the second element.
     pub fn quiesce<R>(
         &self,
         operation: impl for<'drain> FnMut(DrainedGeneration<'drain>) -> R,
@@ -330,8 +351,8 @@ impl<const N: usize> RotatingReadDomain<N> {
     /// generation left open. On success, `operation` runs under the transition
     /// lock after the old generation is sealed and idle. The callback itself
     /// may block; callers needing bounded latency must keep it non-blocking.
-    /// If a polled transition is pending, only that transition is completed;
-    /// its replacement is never reopened before its callback has run.
+    /// If an earlier transition left a generation pending, only that pending
+    /// generation is completed first.
     pub fn try_quiesce_if_idle<R>(
         &self,
         operation: impl for<'drain> FnOnce(DrainedGeneration<'drain>) -> R,
@@ -425,7 +446,7 @@ impl<const N: usize> RotatingReadDomain<N> {
             drop(self.generations[1].control().seal().wait())
         );
         ClosedDomain {
-            _domain: std::marker::PhantomData,
+            domain: &self.current,
         }
     }
 }

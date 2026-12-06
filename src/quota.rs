@@ -63,6 +63,12 @@ impl Quota {
     }
 
     #[inline]
+    /// Returns the maximum number of permits allowed at once.
+    pub const fn limit(&self) -> usize {
+        self.limit
+    }
+
+    #[inline]
     /// Returns the number of permits currently held.
     ///
     /// This is capacity accounting only and may be stale by the time it is
@@ -78,6 +84,13 @@ pub struct QuotaPermit<'quota> {
     quota: &'quota Quota,
 }
 
+impl QuotaPermit<'_> {
+    /// Releases the permit. Equivalent to dropping it.
+    pub fn release(self) {
+        drop(self);
+    }
+}
+
 impl Drop for QuotaPermit<'_> {
     fn drop(&mut self) {
         let _ = checked_atomic_dec_relaxed(&self.quota.used);
@@ -89,6 +102,13 @@ impl Drop for QuotaPermit<'_> {
 #[must_use = "retain the detached permit until its owner-bound operation ends"]
 pub struct DetachedQuotaPermit {
     quota: NonNull<Quota>,
+}
+
+impl DetachedQuotaPermit {
+    /// Releases the permit. Equivalent to dropping it.
+    pub fn release(self) {
+        drop(self);
+    }
 }
 
 impl Drop for DetachedQuotaPermit {
@@ -166,14 +186,16 @@ mod tests {
     #[test]
     fn miri_quota_enforces_zero_and_bounded_limits_and_reuses_released_capacity() {
         let zero = Quota::new(0);
+        assert_eq!(zero.limit(), 0);
         assert!(zero.try_acquire().is_err());
         let quota = Quota::new(1);
+        assert_eq!(quota.limit(), 1);
         let permit = quota.try_acquire().unwrap();
         assert_eq!(quota.used(), 1);
         assert!(quota.try_acquire().is_err());
-        drop(permit);
+        permit.release();
         assert_eq!(quota.used(), 0);
-        drop(quota.try_acquire().unwrap());
+        quota.try_acquire().unwrap().release();
         assert_eq!(quota.used(), 0);
     }
 }

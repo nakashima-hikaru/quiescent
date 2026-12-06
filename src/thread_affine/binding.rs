@@ -4,13 +4,13 @@ use super::*;
 
 #[derive(Debug)]
 /// Typestate: no value is installed.
-pub struct BindingEmpty;
+pub enum BindingEmpty {}
 #[derive(Debug)]
 /// Typestate: a value is installed.
-pub struct BindingOccupied;
+pub enum BindingOccupied {}
 #[derive(Debug)]
-/// Typestate: the binding has been released.
-pub struct BindingReleased;
+/// Typestate witness that the binding has been released.
+pub struct BindingReleased(());
 
 /// The current occupancy of a claimed binding.
 pub enum BindingState<'slot, T: 'static> {
@@ -198,7 +198,7 @@ impl<'slot, T: 'static> BindingTxn<'slot, T, BindingEmpty> {
         match self.claim.release_empty_claimed() {
             Ok(()) => {
                 std::mem::forget(self);
-                Ok(BindingReleased)
+                Ok(BindingReleased(()))
             }
             Err(reason) => Err(BindingTransitionError {
                 transaction: self,
@@ -281,6 +281,22 @@ impl<T: 'static> ThreadAffineSlot<T> {
     }
 }
 
+impl<T: 'static, State> std::fmt::Display for BindingTransitionError<'_, T, State> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "thread-affine binding transition failed: {}",
+            self.reason
+        )
+    }
+}
+
+impl<T: 'static, State> std::error::Error for BindingTransitionError<'_, T, State> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.reason)
+    }
+}
+
 impl<T: 'static> std::fmt::Display for BindingInstallError<'_, T> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -357,6 +373,8 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(error.reason, ThreadAffineError::ReentrantAccess);
+        assert!(error.to_string().contains("already being accessed"));
+        assert!(std::error::Error::source(&error).is_some());
         let (value, empty) = error.transaction.take().unwrap();
         assert_eq!(value, 11);
         empty.release().unwrap();

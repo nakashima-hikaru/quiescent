@@ -43,19 +43,9 @@ pub enum ThreadAffineError {
 }
 
 #[derive(Debug)]
-/// Returned when a value cannot be installed; gives the value back.
-pub struct ThreadAffineInstallError<T> {
-    /// The value that was not installed.
-    pub value: T,
-    /// Why installation failed.
-    pub reason: ThreadAffineError,
-}
-
-impl<T> ThreadAffineInstallError<T> {
-    /// Returns the value that was not installed and the reason.
-    pub fn into_parts(self) -> (T, ThreadAffineError) {
-        (self.value, self.reason)
-    }
+struct ThreadAffineInstallError<T> {
+    value: T,
+    reason: ThreadAffineError,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -332,22 +322,6 @@ impl std::fmt::Display for ThreadAffineError {
 }
 
 impl std::error::Error for ThreadAffineError {}
-
-impl<T> std::fmt::Display for ThreadAffineInstallError<T> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "failed to install thread-affine value: {}",
-            self.reason
-        )
-    }
-}
-
-impl<T: std::fmt::Debug> std::error::Error for ThreadAffineInstallError<T> {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.reason)
-    }
-}
 
 impl<T: 'static> std::fmt::Debug for ThreadAffineSlot<T> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

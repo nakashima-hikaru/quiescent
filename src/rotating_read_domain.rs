@@ -72,7 +72,7 @@ pub struct DomainClosed;
 /// - D3: the current generation is sealed before the replacement is published.
 /// - D4: the sealed generation is idle before the transition callback runs.
 /// - D5: a closed domain never reopens a generation.
-pub struct RotatingReadDomain<const N: usize> {
+pub struct RotatingReadDomain<const N: usize = DEFAULT_STRIPE_COUNT> {
     generations: [StripedDrainGate<N>; 2],
     current: AtomicUsize,
     transition: Mutex<Option<GenerationIndex>>,
@@ -104,28 +104,63 @@ impl<const N: usize> RotatingReadDomain<N> {
     /// Enters the currently published generation with a permit whose storage
     /// is independent of the borrow of this domain.
     ///
-    /// The caller must keep this domain alive through every access by the
-    /// returned permit, including its final release notification. Call-scope
-    /// owners satisfy that condition by being nested inside the generation
-    /// owner that contains this domain. Permanent seal-and-drain synchronizes
-    /// with that final access before the owner may be reclaimed.
+    /// The caller must keep this domain alive at a stable address through every
+    /// access by the returned permit, including its final release notification.
+    /// Permanent seal-and-drain synchronizes with that final access before the
+    /// owner may be reclaimed.
     ///
     /// # Safety
     ///
     /// The caller must uphold the owner-lifetime requirement above.
     #[inline]
-    pub unsafe fn enter_owned(
+    pub unsafe fn enter_detached(
         &self,
         stripe: usize,
-    ) -> Result<RotatingReadOwnedPermit<N>, DomainClosed> {
+    ) -> Result<DetachedRotatingReadPermit<N>, DomainClosed> {
         let after_generation_load = |_: GenerationIndex| {};
         protocol::enter_reader!(generation, admission;
             self.closed.load(Ordering::Acquire), self.current_generation(),
             after_generation_load(generation),
             // SAFETY: the caller retains the issuing domain through final release.
             unsafe { self.generations[generation.index()].try_enter_detached(stripe) },
-            RotatingReadOwnedPermit { _permit: admission }, DomainClosed, std::hint::spin_loop();
+            DetachedRotatingReadPermit { _permit: admission }, DomainClosed, std::hint::spin_loop();
         )
+    }
+
+    /// Conservatively detects a caller that might hold a read permit.
+    ///
+    /// Use only before writer-side blocking maintenance. Zero in both
+    /// generations excludes a permit acquired on this thread with its default
+    /// stripe. It cannot detect permits transferred from another thread or
+    /// acquired with an explicit different stripe. Stripe collisions can yield
+    /// false positives, so this must never authorize reclamation.
+    /// No reader-side bookkeeping is added.
+    pub fn current_thread_may_be_reading(&self) -> bool {
+        let stripe = current_thread_stripe() % N;
+        self.generations
+            .iter()
+            .any(|gate| gate.stripe_active(stripe) != 0)
+    }
+
+    /// Enters using the calling thread's assigned stripe (modulo `N`).
+    #[inline]
+    pub fn enter_current_thread(&self) -> Result<RotatingReadPermit<'_, N>, DomainClosed> {
+        self.enter(current_thread_stripe() % N)
+    }
+
+    /// Enters the current generation with a detached permit using the calling
+    /// thread's assigned stripe (modulo `N`).
+    ///
+    /// # Safety
+    ///
+    /// The caller must keep this domain alive through the permit's final
+    /// release notification, as described by [`Self::enter_detached`].
+    #[inline]
+    pub unsafe fn enter_detached_current_thread(
+        &self,
+    ) -> Result<DetachedRotatingReadPermit<N>, DomainClosed> {
+        // SAFETY: delegated to the caller's obligation for the domain owner.
+        unsafe { self.enter_detached(current_thread_stripe() % N) }
     }
 
     #[inline]
@@ -178,46 +213,6 @@ impl<const N: usize> RotatingReadDomain<N> {
     }
 }
 
-impl RotatingReadDomain<DEFAULT_STRIPE_COUNT> {
-    /// Conservatively detects a caller that might hold a read permit.
-    ///
-    /// Use only before writer-side blocking maintenance. Zero in both
-    /// generations excludes a permit acquired on this thread with its default
-    /// stripe. It cannot detect permits transferred from another thread or
-    /// acquired with an explicit different stripe. Stripe collisions can yield
-    /// false positives, so this must never authorize reclamation.
-    /// No reader-side bookkeeping is added.
-    pub fn current_thread_may_be_reading(&self) -> bool {
-        let stripe = current_thread_stripe();
-        self.generations
-            .iter()
-            .any(|gate| gate.stripe_active(stripe) != 0)
-    }
-
-    /// Enters using the calling thread's assigned stripe.
-    #[inline]
-    pub fn enter_current_thread(
-        &self,
-    ) -> Result<RotatingReadPermit<'_, DEFAULT_STRIPE_COUNT>, DomainClosed> {
-        self.enter(current_thread_stripe())
-    }
-
-    /// Enters the current generation with an owned permit using the calling
-    /// thread's assigned stripe.
-    ///
-    /// # Safety
-    ///
-    /// The caller must keep this domain alive through the permit's final
-    /// release notification, as described by [`Self::enter_owned`].
-    #[inline]
-    pub unsafe fn enter_owned_current_thread(
-        &self,
-    ) -> Result<RotatingReadOwnedPermit<DEFAULT_STRIPE_COUNT>, DomainClosed> {
-        // SAFETY: delegated to the caller's obligation for the domain owner.
-        unsafe { self.enter_owned(current_thread_stripe()) }
-    }
-}
-
 impl<const N: usize> Default for RotatingReadDomain<N> {
     fn default() -> Self {
         Self::new()
@@ -229,18 +224,18 @@ impl<const N: usize> Default for RotatingReadDomain<N> {
 /// Registration, publication barriers, and certified withdrawal use these
 /// same queue fields. Moving this owner moves the domain and queues together;
 /// callers cannot substitute another queue array during a certified take.
-pub struct RotatingRetirementDomain<const N: usize, Q: RetirementStorage> {
+pub struct RotatingRetirementDomain<Q: RetirementStorage, const N: usize = DEFAULT_STRIPE_COUNT> {
     domain: RotatingReadDomain<N>,
     queues: [Mutex<Q>; 2],
 }
 
-impl<const N: usize, Q: RetirementStorage> Default for RotatingRetirementDomain<N, Q> {
+impl<Q: RetirementStorage, const N: usize> Default for RotatingRetirementDomain<Q, N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
+impl<Q: RetirementStorage, const N: usize> RotatingRetirementDomain<Q, N> {
     /// Creates an open domain with one empty queue for each generation.
     #[must_use]
     pub fn new() -> Self {
@@ -249,22 +244,20 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
             queues: [Mutex::new(Q::default()), Mutex::new(Q::default())],
         }
     }
-}
 
-impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
     /// Observes only the queue length while keeping its lock through the callback.
-    pub fn observe_queue_len<R>(&self, index: usize, observe: impl FnOnce(usize) -> R) -> R {
-        let queue = self.queues[index].lock();
+    pub fn observe_queue_len<R>(
+        &self,
+        generation: GenerationIndex,
+        observe: impl FnOnce(usize) -> R,
+    ) -> R {
+        let queue = self.queues[generation.index()].lock();
         observe(queue.len())
     }
 
-    /// Returns the number of owners queued for generation `index` (0 or 1).
-    ///
-    /// # Panics
-    ///
-    /// Panics if `index` is not 0 or 1.
-    pub fn queue_len(&self, index: usize) -> usize {
-        self.observe_queue_len(index, |len| len)
+    /// Returns the number of owners queued for `generation`.
+    pub fn queue_len(&self, generation: GenerationIndex) -> usize {
+        self.observe_queue_len(generation, |len| len)
     }
 
     /// Serializes accounting with registration without exposing payload storage.
@@ -286,21 +279,8 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
         &self,
         register: impl FnOnce(GenerationIndex, RetirementRegistration<'_, Q>) -> R,
     ) -> R {
-        self.register_retired_with_hook(|_| {}, register)
-    }
-
-    /// The hook runs after each selection and before acquiring its queue.
-    /// A stale selection can invoke it again; it cannot choose the queue.
-    pub fn register_retired_with_hook<R>(
-        &self,
-        after_selection: impl Fn(GenerationIndex),
-        register: impl FnOnce(GenerationIndex, RetirementRegistration<'_, Q>) -> R,
-    ) -> R {
         self.domain.register_retired(
-            |generation| {
-                after_selection(generation);
-                self.queues[generation.index()].lock()
-            },
+            |generation| self.queues[generation.index()].lock(),
             |generation, queue| register(generation, RetirementRegistration::new(queue)),
         )
     }
@@ -311,6 +291,49 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
         self.domain.enter(stripe)
     }
 
+    /// Enters the currently published generation with a detached permit.
+    ///
+    /// # Safety
+    ///
+    /// The caller must keep this domain alive at a stable address through the
+    /// permit's final release notification, as described by
+    /// [`RotatingReadDomain::enter_detached`].
+    #[inline]
+    pub unsafe fn enter_detached(
+        &self,
+        stripe: usize,
+    ) -> Result<DetachedRotatingReadPermit<N>, DomainClosed> {
+        // SAFETY: delegated to the caller's owner-lifetime contract.
+        unsafe { self.domain.enter_detached(stripe) }
+    }
+
+    /// Conservatively checks whether this thread may hold a reader permit.
+    pub fn current_thread_may_be_reading(&self) -> bool {
+        self.domain.current_thread_may_be_reading()
+    }
+
+    /// Enters the calling thread's assigned stripe (modulo `N`).
+    #[inline]
+    pub fn enter_current_thread(&self) -> Result<RotatingReadPermit<'_, N>, DomainClosed> {
+        self.domain.enter_current_thread()
+    }
+
+    /// Enters with a detached permit using the calling thread's assigned stripe
+    /// (modulo `N`).
+    ///
+    /// # Safety
+    ///
+    /// The caller must keep this domain alive at a stable address through the
+    /// permit's final release notification, as described by
+    /// [`RotatingReadDomain::enter_detached`].
+    #[inline]
+    pub unsafe fn enter_detached_current_thread(
+        &self,
+    ) -> Result<DetachedRotatingReadPermit<N>, DomainClosed> {
+        // SAFETY: delegated to the caller's owner-lifetime contract.
+        unsafe { self.domain.enter_detached_current_thread() }
+    }
+
     /// Returns the currently published generation.
     #[must_use]
     pub fn current_generation(&self) -> GenerationIndex {
@@ -318,48 +341,34 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
     }
 }
 
-impl<Q: RetirementStorage> RotatingRetirementDomain<DEFAULT_STRIPE_COUNT, Q> {
-    /// Conservatively checks whether this thread may hold a reader permit.
-    pub fn current_thread_may_be_reading(&self) -> bool {
-        self.domain.current_thread_may_be_reading()
-    }
-
-    /// Enters the calling thread's assigned stripe.
-    #[inline]
-    pub fn enter_current_thread(
-        &self,
-    ) -> Result<RotatingReadPermit<'_, DEFAULT_STRIPE_COUNT>, DomainClosed> {
-        self.domain.enter_current_thread()
-    }
-
-    /// Enters with an owned permit. The caller must keep this owner alive
-    /// through the permit's final release notification.
-    ///
-    /// # Safety
-    ///
-    /// The caller must uphold that lifetime condition.
-    #[inline]
-    pub unsafe fn enter_owned_current_thread(
-        &self,
-    ) -> Result<RotatingReadOwnedPermit<DEFAULT_STRIPE_COUNT>, DomainClosed> {
-        // SAFETY: delegated to the caller's owner-lifetime contract.
-        unsafe { self.domain.enter_owned_current_thread() }
-    }
-}
-
 /// An RAII admission permit for one read generation.
-pub struct RotatingReadPermit<'domain, const N: usize> {
+#[must_use = "retain the permit until the read completes"]
+pub struct RotatingReadPermit<'domain, const N: usize = DEFAULT_STRIPE_COUNT> {
     _permit: crate::drain_gate::StripedDrainPermit<'domain, N>,
 }
 
-/// An owned RAII admission permit for one read generation.
+impl<const N: usize> RotatingReadPermit<'_, N> {
+    /// Releases the permit. Equivalent to dropping it.
+    pub fn release(self) {
+        drop(self);
+    }
+}
+
+/// A detached RAII admission permit for one read generation.
 ///
-/// This is the escape hatch for owners whose type already has an independent
-/// generative lifetime and cannot carry the domain borrow. The domain owner must outlive the
-/// permit; the owner hierarchy, rather than shared reference counting, is what
-/// establishes that invariant.
-pub struct RotatingReadOwnedPermit<const N: usize> {
+/// Created by [`RotatingReadDomain::enter_detached`] or
+/// [`RotatingRetirementDomain::enter_detached`]; the caller must keep the
+/// issuing domain alive through the permit's final release notification.
+#[must_use = "retain the detached permit until the read completes"]
+pub struct DetachedRotatingReadPermit<const N: usize = DEFAULT_STRIPE_COUNT> {
     _permit: crate::drain_gate::DetachedStripedDrainPermit<N>,
+}
+
+impl<const N: usize> DetachedRotatingReadPermit<N> {
+    /// Releases the permit. Equivalent to dropping it.
+    pub fn release(self) {
+        drop(self);
+    }
 }
 
 impl std::fmt::Display for DomainClosed {
@@ -380,7 +389,7 @@ impl<const N: usize> std::fmt::Debug for RotatingReadDomain<N> {
     }
 }
 
-impl<const N: usize, Q: RetirementStorage> std::fmt::Debug for RotatingRetirementDomain<N, Q> {
+impl<Q: RetirementStorage, const N: usize> std::fmt::Debug for RotatingRetirementDomain<Q, N> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("RotatingRetirementDomain")
@@ -397,10 +406,10 @@ impl<const N: usize> std::fmt::Debug for RotatingReadPermit<'_, N> {
     }
 }
 
-impl<const N: usize> std::fmt::Debug for RotatingReadOwnedPermit<N> {
+impl<const N: usize> std::fmt::Debug for DetachedRotatingReadPermit<N> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("RotatingReadOwnedPermit")
+            .debug_struct("DetachedRotatingReadPermit")
             .finish_non_exhaustive()
     }
 }
@@ -409,10 +418,12 @@ impl<const N: usize> std::fmt::Debug for RotatingReadOwnedPermit<N> {
 mod tests {
     #[test]
     fn scoped_retirement_keeps_its_issuing_queue_and_terminal_owner() {
-        let issuing = super::RotatingRetirementDomain::<1, Vec<usize>>::new();
-        let foreign = super::RotatingRetirementDomain::<1, Vec<usize>>::new();
+        let issuing = super::RotatingRetirementDomain::<Vec<usize>, 1>::new();
+        let foreign = super::RotatingRetirementDomain::<Vec<usize>, 1>::new();
+        let mut registered_gen = None;
         issuing.register_retired(|generation, mut registration| {
             assert_eq!(generation.index(), 0);
+            registered_gen = Some(generation);
             registration.append(7);
         });
         let (pending, batch) = issuing.quiesce().unwrap();
@@ -420,10 +431,11 @@ mod tests {
         assert!(batch.belongs_to(&issuing));
         assert!(!batch.belongs_to(&foreign));
         assert_eq!(batch.into_inner(), vec![7]);
-        assert_eq!(issuing.queue_len(0), 0);
+        assert_eq!(issuing.queue_len(registered_gen.unwrap()), 0);
         issuing.register_retired(|_, mut registration| registration.append(9));
         let closed = issuing.seal_and_wait();
-        assert!(closed.belongs_to(&issuing));
+        let copied = closed;
+        assert!(copied.belongs_to(&issuing));
         assert!(!closed.belongs_to(&foreign));
         let [first, second] = closed.take_queues();
         assert_eq!(first.into_inner(), Vec::<usize>::new());
@@ -434,6 +446,15 @@ mod tests {
                 .into_iter()
                 .all(|batch| batch.is_empty())
         );
+
+        let read_domain = super::RotatingReadDomain::<3>::new();
+        let other_domain = super::RotatingReadDomain::<3>::new();
+        let initial = read_domain.current_generation();
+        let (_, drained_gen) = read_domain.quiesce(|drained| drained.generation()).unwrap();
+        assert_eq!(drained_gen, initial);
+        let closed_domain = read_domain.seal_and_wait();
+        assert!(closed_domain.belongs_to(&read_domain));
+        assert!(!closed_domain.belongs_to(&other_domain));
     }
 
     use super::*;
@@ -844,7 +865,11 @@ mod tests {
     fn owned_permit_keeps_the_generation_admitted_until_drop() {
         let domain = Arc::new(RotatingReadDomain::<2>::new());
         // SAFETY: `domain` is kept alive until `permit` is dropped below.
-        let permit = unsafe { domain.enter_owned(0).expect("initial generation is open") };
+        let permit = unsafe {
+            domain
+                .enter_detached(0)
+                .expect("initial generation is open")
+        };
         let (finished_tx, finished_rx) = mpsc::channel();
         let rotating = Arc::clone(&domain);
         let worker = std::thread::spawn(move || {
@@ -874,7 +899,7 @@ mod tests {
             let owner = crate::published_owner::PublishedOwner::new(RotatingReadDomain::<2>::new());
             // SAFETY: sealing and draining retains the allocation until the
             // permit's final atomic/notification field access is complete.
-            let permit = unsafe { owner.enter_owned(0) }.unwrap();
+            let permit = unsafe { owner.enter_detached(0) }.unwrap();
             let worker = std::thread::spawn(move || drop(permit));
             owner.seal_and_wait();
             drop(owner);

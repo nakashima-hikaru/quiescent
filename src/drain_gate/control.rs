@@ -62,8 +62,15 @@ impl<'a> GateControl<'a, GateUnknown> {
         self
     }
 
+    /// Bounded counterpart to [`Self::wait_idle`]. Returns whether the gate
+    /// was observed idle before `timeout` elapsed.
+    pub fn wait_idle_timeout(self, timeout: std::time::Duration) -> (Self, bool) {
+        let idle = self.gate.wait_until_idle_timeout(&self.claim, timeout);
+        (self, idle)
+    }
+
     /// Recognizes sealed admission, retaining the claim while waiting for the
-    /// final notification tail. Unlike try_drained this may wait for releases.
+    /// final notification tail. Unlike [`Self::try_drained`] this may wait for releases.
     pub fn wait_if_sealed(self) -> Result<GateControl<'a, GateDrained>, Self> {
         if !self.gate.is_sealed() {
             return Err(self);
@@ -79,13 +86,19 @@ impl<'a> GateControl<'a, GateUnknown> {
     /// Returns a drained capability without waiting if the gate is sealed and
     /// no permit is outstanding; otherwise returns the control unchanged.
     pub fn try_drained(self) -> Result<GateControl<'a, GateDrained>, Self> {
-        if !self.gate.is_sealed() {
+        if !self.gate.is_sealed() || !self.gate.try_wait_until_idle() {
             return Err(self);
         }
-        let Some(_notification) = self.gate.idle.lock.try_lock() else {
-            return Err(self);
-        };
-        if self.gate.counter.active() != 0 {
+        Ok(GateControl {
+            gate: self.gate,
+            claim: self.claim,
+            phase: PhantomData,
+        })
+    }
+
+    /// Attempts to seal the gate without waiting if no permit is currently held.
+    pub fn try_seal_if_idle(self) -> Result<GateControl<'a, GateSealed>, Self> {
+        if !self.gate.try_seal_if_idle() {
             return Err(self);
         }
         Ok(GateControl {
@@ -105,6 +118,36 @@ impl<'a> GateControl<'a, GateSealed> {
             claim: self.claim,
             phase: PhantomData,
         }
+    }
+
+    /// Waits up to `timeout` for every permit admitted before the seal to be
+    /// released, returning `Err(self)` if permits are still active when the
+    /// timeout expires.
+    pub fn wait_timeout(
+        self,
+        timeout: std::time::Duration,
+    ) -> Result<GateControl<'a, GateDrained>, Self> {
+        if !self.gate.wait_until_idle_timeout(&self.claim, timeout) {
+            return Err(self);
+        }
+        Ok(GateControl {
+            gate: self.gate,
+            claim: self.claim,
+            phase: PhantomData,
+        })
+    }
+
+    /// Returns a drained capability if no permit is outstanding; otherwise
+    /// returns the control unchanged without waiting.
+    pub fn try_wait(self) -> Result<GateControl<'a, GateDrained>, Self> {
+        if !self.gate.try_wait_until_idle() {
+            return Err(self);
+        }
+        Ok(GateControl {
+            gate: self.gate,
+            claim: self.claim,
+            phase: PhantomData,
+        })
     }
 }
 
@@ -126,7 +169,7 @@ impl<'a> GateControl<'a, GateDrained> {
 /// Exclusive management of a [`StripedDrainGate`], tracking the gate phase in its type.
 ///
 /// The striped counterpart of [`GateControl`].
-pub struct StripedGateControl<'a, Phase, const N: usize> {
+pub struct StripedGateControl<'a, Phase, const N: usize = DEFAULT_STRIPE_COUNT> {
     gate: &'a StripedDrainGate<N>,
     claim: MutexGuard<'a, ()>,
     phase: PhantomData<Phase>,
@@ -171,7 +214,6 @@ impl<'a, const N: usize> StripedGateControl<'a, GateUnknown, N> {
 
     /// Bounded counterpart to [`Self::wait_idle`]. Returns whether all stripes
     /// were observed idle before `timeout` elapsed.
-    #[cfg(not(miri))]
     pub fn wait_idle_timeout(self, timeout: std::time::Duration) -> (Self, bool) {
         let idle = self.gate.wait_until_idle_timeout(&self.claim, timeout);
         (self, idle)
@@ -252,6 +294,23 @@ impl<'a, const N: usize> StripedGateControl<'a, GateSealed, N> {
         }
     }
 
+    /// Waits up to `timeout` for every permit admitted before the seal to be
+    /// released, returning `Err(self)` if permits are still active when the
+    /// timeout expires.
+    pub fn wait_timeout(
+        self,
+        timeout: std::time::Duration,
+    ) -> Result<StripedGateControl<'a, GateDrained, N>, Self> {
+        if !self.gate.wait_until_idle_timeout(&self.claim, timeout) {
+            return Err(self);
+        }
+        Ok(StripedGateControl {
+            gate: self.gate,
+            claim: self.claim,
+            phase: PhantomData,
+        })
+    }
+
     /// Returns a drained capability if no permit is outstanding; otherwise
     /// returns the control unchanged without waiting.
     pub fn try_wait(self) -> Result<StripedGateControl<'a, GateDrained, N>, Self> {
@@ -298,6 +357,7 @@ impl<const N: usize> PreparedStripedReopen<'_, N> {
 /// Lifetime-erased permit for an explicitly owner-managed gate. It can only be
 /// constructed through an unsafe lifetime contract; there is no safe borrowed
 /// permit conversion which erases its lifetime.
+#[must_use = "retain the detached permit until the admitted work completes"]
 #[derive(Debug)]
 pub struct DetachedDrainPermit {
     gate: NonNull<DrainGate>,
@@ -332,12 +392,13 @@ unsafe impl Send for DetachedDrainPermit {}
 // SAFETY: shared references never release or mutate the permit capability.
 unsafe impl Sync for DetachedDrainPermit {}
 
+#[must_use = "retain the detached permit until the admitted work completes"]
 #[derive(Debug)]
 /// Lifetime-erased permit for an explicitly owner-managed striped gate.
 ///
 /// The striped counterpart of [`DetachedDrainPermit`]; it can only be
 /// constructed through an unsafe lifetime contract.
-pub struct DetachedStripedDrainPermit<const N: usize> {
+pub struct DetachedStripedDrainPermit<const N: usize = DEFAULT_STRIPE_COUNT> {
     gate: NonNull<StripedDrainGate<N>>,
     stripe: usize,
 }

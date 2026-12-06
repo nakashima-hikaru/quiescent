@@ -42,14 +42,20 @@ pub fn quiescent::drain_gate::GateControl<'a, Phase>::seal(self) -> quiescent::d
 impl<'a> quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateDrained>
 pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateDrained>::reopen(self) -> quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateOpen>
 impl<'a> quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateSealed>
+pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateSealed>::try_wait(self) -> core::result::Result<quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateDrained>, Self>
 pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateSealed>::wait(self) -> quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateDrained>
+pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateSealed>::wait_timeout(self, core::time::Duration) -> core::result::Result<quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateDrained>, Self>
 impl<'a> quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateUnknown>
 pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateUnknown>::try_drained(self) -> core::result::Result<quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateDrained>, Self>
+pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateUnknown>::try_seal_if_idle(self) -> core::result::Result<quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateSealed>, Self>
 pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateUnknown>::wait_idle(self) -> Self
+pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateUnknown>::wait_idle_timeout(self, core::time::Duration) -> (Self, bool)
 pub fn quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateUnknown>::wait_if_sealed(self) -> core::result::Result<quiescent::drain_gate::GateControl<'a, quiescent::drain_gate::GateDrained>, Self>
 impl<Phase> core::fmt::Debug for quiescent::drain_gate::GateControl<'_, Phase>
 pub fn quiescent::drain_gate::GateControl<'_, Phase>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::drain_gate::OwnedDrainPermit
+impl quiescent::drain_gate::OwnedDrainPermit
+pub fn quiescent::drain_gate::OwnedDrainPermit::release(self)
 impl core::ops::drop::Drop for quiescent::drain_gate::OwnedDrainPermit
 pub fn quiescent::drain_gate::OwnedDrainPermit::drop(&mut self)
 pub struct quiescent::drain_gate::Sealed
@@ -57,9 +63,6 @@ impl core::error::Error for quiescent::drain_gate::Sealed
 impl core::fmt::Display for quiescent::drain_gate::Sealed
 pub fn quiescent::drain_gate::Sealed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::drain_gate::StripedDrainGate<const N: usize>
-impl quiescent::drain_gate::StripedDrainGate<DEFAULT_STRIPE_COUNT>
-pub fn quiescent::drain_gate::StripedDrainGate<DEFAULT_STRIPE_COUNT>::try_enter_current(&self) -> core::result::Result<quiescent::drain_gate::StripedDrainPermit<'_, DEFAULT_STRIPE_COUNT>, quiescent::drain_gate::Sealed>
-pub fn quiescent::drain_gate::StripedDrainGate<DEFAULT_STRIPE_COUNT>::try_enter_owned_current(&'static self) -> core::result::Result<quiescent::drain_gate::StripedOwnedDrainPermit<DEFAULT_STRIPE_COUNT>, quiescent::drain_gate::Sealed>
 impl<const N: usize> quiescent::drain_gate::StripedDrainGate<N>
 pub fn quiescent::drain_gate::StripedDrainGate<N>::active(&self) -> usize
 pub fn quiescent::drain_gate::StripedDrainGate<N>::control(&self) -> quiescent::drain_gate::StripedGateControl<'_, quiescent::drain_gate::GateUnknown, N>
@@ -70,7 +73,9 @@ pub fn quiescent::drain_gate::StripedDrainGate<N>::try_control(&self) -> core::o
 pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter(&self, usize) -> core::result::Result<quiescent::drain_gate::StripedDrainPermit<'_, N>, quiescent::drain_gate::Sealed>
 pub unsafe fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_detached(&self, usize) -> core::result::Result<quiescent::drain_gate::DetachedStripedDrainPermit<N>, quiescent::drain_gate::Sealed>
 impl<const N: usize> quiescent::drain_gate::StripedDrainGate<N>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_current(&self) -> core::result::Result<quiescent::drain_gate::StripedDrainPermit<'_, N>, quiescent::drain_gate::Sealed>
 pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_owned(&'static self, usize) -> core::result::Result<quiescent::drain_gate::StripedOwnedDrainPermit<N>, quiescent::drain_gate::Sealed>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_owned_current(&'static self) -> core::result::Result<quiescent::drain_gate::StripedOwnedDrainPermit<N>, quiescent::drain_gate::Sealed>
 impl<const N: usize> core::fmt::Debug for quiescent::drain_gate::StripedDrainGate<N>
 pub fn quiescent::drain_gate::StripedDrainGate<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::drain_gate::StripedDrainPermit<'a, const N: usize>
@@ -86,6 +91,7 @@ pub fn quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::Gate
 impl<'a, const N: usize> quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateSealed, N>
 pub fn quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateSealed, N>::try_wait(self) -> core::result::Result<quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateDrained, N>, Self>
 pub fn quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateSealed, N>::wait(self) -> quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateDrained, N>
+pub fn quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateSealed, N>::wait_timeout(self, core::time::Duration) -> core::result::Result<quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateDrained, N>, Self>
 impl<'a, const N: usize> quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateUnknown, N>
 pub fn quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateUnknown, N>::try_drained(self) -> core::result::Result<quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateDrained, N>, Self>
 pub fn quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateUnknown, N>::try_seal_if_idle(self) -> core::result::Result<quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::GateSealed, N>, Self>
@@ -95,11 +101,18 @@ pub fn quiescent::drain_gate::StripedGateControl<'a, quiescent::drain_gate::Gate
 impl<Phase, const N: usize> core::fmt::Debug for quiescent::drain_gate::StripedGateControl<'_, Phase, N>
 pub fn quiescent::drain_gate::StripedGateControl<'_, Phase, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::drain_gate::StripedOwnedDrainPermit<const N: usize>
+impl<const N: usize> quiescent::drain_gate::StripedOwnedDrainPermit<N>
+pub fn quiescent::drain_gate::StripedOwnedDrainPermit<N>::release(self)
 impl<const N: usize> core::ops::drop::Drop for quiescent::drain_gate::StripedOwnedDrainPermit<N>
 pub fn quiescent::drain_gate::StripedOwnedDrainPermit<N>::drop(&mut self)
 pub const quiescent::drain_gate::DEFAULT_STRIPE_COUNT: usize
 pub fn quiescent::drain_gate::current_thread_stripe() -> usize
 pub mod quiescent::operation_gate
+pub struct quiescent::operation_gate::DetachedOperationGuard
+impl quiescent::operation_gate::DetachedOperationGuard
+pub fn quiescent::operation_gate::DetachedOperationGuard::release(self)
+impl core::fmt::Debug for quiescent::operation_gate::DetachedOperationGuard
+pub fn quiescent::operation_gate::DetachedOperationGuard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::operation_gate::GateClosed
 impl core::error::Error for quiescent::operation_gate::GateClosed
 impl core::fmt::Display for quiescent::operation_gate::GateClosed
@@ -110,7 +123,8 @@ pub fn quiescent::operation_gate::OperationGate::active(&self) -> usize
 pub fn quiescent::operation_gate::OperationGate::begin_close(&self)
 pub fn quiescent::operation_gate::OperationGate::close(&self) -> quiescent::operation_gate::TerminationWaitGuard<'_>
 pub fn quiescent::operation_gate::OperationGate::enter(&self) -> core::result::Result<quiescent::operation_gate::OperationGuard<'_>, quiescent::operation_gate::GateClosed>
-pub unsafe fn quiescent::operation_gate::OperationGate::enter_owned(&self) -> core::result::Result<quiescent::operation_gate::OwnedOperationGuard, quiescent::operation_gate::GateClosed>
+pub unsafe fn quiescent::operation_gate::OperationGate::enter_detached(&self) -> core::result::Result<quiescent::operation_gate::DetachedOperationGuard, quiescent::operation_gate::GateClosed>
+pub fn quiescent::operation_gate::OperationGate::enter_owned(&'static self) -> core::result::Result<quiescent::operation_gate::OwnedOperationGuard, quiescent::operation_gate::GateClosed>
 pub fn quiescent::operation_gate::OperationGate::is_closing(&self) -> bool
 pub const fn quiescent::operation_gate::OperationGate::new() -> Self
 impl core::default::Default for quiescent::operation_gate::OperationGate
@@ -166,6 +180,8 @@ impl<T: ?core::marker::Sized> core::ops::drop::Drop for quiescent::published_own
 pub fn quiescent::published_owner::PublishedOwner<T>::drop(&mut self)
 pub mod quiescent::quota
 pub struct quiescent::quota::DetachedQuotaPermit
+impl quiescent::quota::DetachedQuotaPermit
+pub fn quiescent::quota::DetachedQuotaPermit::release(self)
 impl core::fmt::Debug for quiescent::quota::DetachedQuotaPermit
 pub fn quiescent::quota::DetachedQuotaPermit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Send for quiescent::quota::DetachedQuotaPermit
@@ -174,6 +190,7 @@ impl core::ops::drop::Drop for quiescent::quota::DetachedQuotaPermit
 pub fn quiescent::quota::DetachedQuotaPermit::drop(&mut self)
 pub struct quiescent::quota::Quota
 impl quiescent::quota::Quota
+pub const fn quiescent::quota::Quota::limit(&self) -> usize
 pub const fn quiescent::quota::Quota::new(usize) -> Self
 pub fn quiescent::quota::Quota::try_acquire(&self) -> core::result::Result<quiescent::quota::QuotaPermit<'_>, quiescent::quota::QuotaExceeded>
 pub unsafe fn quiescent::quota::Quota::try_acquire_detached(&self) -> core::result::Result<quiescent::quota::DetachedQuotaPermit, quiescent::quota::QuotaExceeded>
@@ -185,6 +202,8 @@ impl core::error::Error for quiescent::quota::QuotaExceeded
 impl core::fmt::Display for quiescent::quota::QuotaExceeded
 pub fn quiescent::quota::QuotaExceeded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::quota::QuotaPermit<'quota>
+impl quiescent::quota::QuotaPermit<'_>
+pub fn quiescent::quota::QuotaPermit<'_>::release(self)
 impl core::fmt::Debug for quiescent::quota::QuotaPermit<'_>
 pub fn quiescent::quota::QuotaPermit<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for quiescent::quota::QuotaPermit<'_>
@@ -204,25 +223,39 @@ pub trait quiescent::rollback::Rollback
 pub fn quiescent::rollback::Rollback::rollback(self)
 pub mod quiescent::rotating_read_domain
 pub struct quiescent::rotating_read_domain::ClosedDomain<'domain>
-pub struct quiescent::rotating_read_domain::ClosedRetirement<'owner, const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage>
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> quiescent::rotating_read_domain::ClosedRetirement<'_, N, Q>
-pub fn quiescent::rotating_read_domain::ClosedRetirement<'_, N, Q>::belongs_to(&self, &quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>) -> bool
-pub fn quiescent::rotating_read_domain::ClosedRetirement<'_, N, Q>::take_queues(&self) -> [quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>; 2]
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> core::fmt::Debug for quiescent::rotating_read_domain::ClosedRetirement<'_, N, Q>
-pub fn quiescent::rotating_read_domain::ClosedRetirement<'_, N, Q>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct quiescent::rotating_read_domain::DisposableBatch<'owner, const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage>
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>
-pub fn quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>::belongs_to(&self, &quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>) -> bool
-pub fn quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>::into_inner(self) -> Q
-pub fn quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>::is_empty(&self) -> bool
-pub fn quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>::len(&self) -> usize
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> core::fmt::Debug for quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>
-pub fn quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl quiescent::rotating_read_domain::ClosedDomain<'_>
+pub fn quiescent::rotating_read_domain::ClosedDomain<'_>::belongs_to<const N: usize>(&self, &quiescent::rotating_read_domain::RotatingReadDomain<N>) -> bool
+impl core::fmt::Debug for quiescent::rotating_read_domain::ClosedDomain<'_>
+pub fn quiescent::rotating_read_domain::ClosedDomain<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::rotating_read_domain::ClosedRetirement<'owner, Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>
+pub fn quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>::belongs_to(&self, &quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>) -> bool
+pub fn quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>::take_queues(&self) -> [quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>; 2]
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::clone::Clone for quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>
+pub fn quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>::clone(&self) -> Self
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>
+pub fn quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::marker::Copy for quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>
+pub struct quiescent::rotating_read_domain::DetachedRotatingReadPermit<const N: usize>
+impl<const N: usize> quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>
+pub fn quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>::release(self)
+impl<const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>
+pub fn quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::rotating_read_domain::DisposableBatch<'owner, Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>
+pub fn quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>::belongs_to(&self, &quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>) -> bool
+pub fn quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>::into_inner(self) -> Q
+pub fn quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>::is_empty(&self) -> bool
+pub fn quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>::len(&self) -> usize
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>
+pub fn quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::rotating_read_domain::DomainClosed
 impl core::error::Error for quiescent::rotating_read_domain::DomainClosed
 impl core::fmt::Display for quiescent::rotating_read_domain::DomainClosed
 pub fn quiescent::rotating_read_domain::DomainClosed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::rotating_read_domain::DrainedGeneration<'drain>
+impl quiescent::rotating_read_domain::DrainedGeneration<'_>
+pub const fn quiescent::rotating_read_domain::DrainedGeneration<'_>::generation(&self) -> quiescent::rotating_read_domain::GenerationIndex
 pub struct quiescent::rotating_read_domain::GenerationIndex(_)
 impl quiescent::rotating_read_domain::GenerationIndex
 pub const fn quiescent::rotating_read_domain::GenerationIndex::index(self) -> usize
@@ -235,14 +268,13 @@ pub fn quiescent::rotating_read_domain::RetirementRegistration<'queue, Q>::len(&
 impl<Q: quiescent::rotating_read_domain::RetirementStorage> core::fmt::Debug for quiescent::rotating_read_domain::RetirementRegistration<'_, Q>
 pub fn quiescent::rotating_read_domain::RetirementRegistration<'_, Q>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::rotating_read_domain::RotatingReadDomain<const N: usize>
-impl quiescent::rotating_read_domain::RotatingReadDomain<DEFAULT_STRIPE_COUNT>
-pub fn quiescent::rotating_read_domain::RotatingReadDomain<DEFAULT_STRIPE_COUNT>::current_thread_may_be_reading(&self) -> bool
-pub fn quiescent::rotating_read_domain::RotatingReadDomain<DEFAULT_STRIPE_COUNT>::enter_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, DEFAULT_STRIPE_COUNT>, quiescent::rotating_read_domain::DomainClosed>
-pub unsafe fn quiescent::rotating_read_domain::RotatingReadDomain<DEFAULT_STRIPE_COUNT>::enter_owned_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadOwnedPermit<DEFAULT_STRIPE_COUNT>, quiescent::rotating_read_domain::DomainClosed>
 impl<const N: usize> quiescent::rotating_read_domain::RotatingReadDomain<N>
 pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::current_generation(&self) -> quiescent::rotating_read_domain::GenerationIndex
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::current_thread_may_be_reading(&self) -> bool
 pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
-pub unsafe fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter_owned(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadOwnedPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter_detached(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter_detached_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
 pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::new() -> Self
 impl<const N: usize> quiescent::rotating_read_domain::RotatingReadDomain<N>
 pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::quiesce<R>(&self, impl for<'drain> core::ops::function::FnMut(quiescent::rotating_read_domain::DrainedGeneration<'drain>) -> R) -> core::result::Result<(core::option::Option<R>, R), quiescent::rotating_read_domain::DomainClosed>
@@ -253,39 +285,36 @@ impl<const N: usize> core::default::Default for quiescent::rotating_read_domain:
 pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::default() -> Self
 impl<const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::RotatingReadDomain<N>
 pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct quiescent::rotating_read_domain::RotatingReadOwnedPermit<const N: usize>
-impl<const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::RotatingReadOwnedPermit<N>
-pub fn quiescent::rotating_read_domain::RotatingReadOwnedPermit<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::rotating_read_domain::RotatingReadPermit<'domain, const N: usize>
+impl<const N: usize> quiescent::rotating_read_domain::RotatingReadPermit<'_, N>
+pub fn quiescent::rotating_read_domain::RotatingReadPermit<'_, N>::release(self)
 impl<const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::RotatingReadPermit<'_, N>
 pub fn quiescent::rotating_read_domain::RotatingReadPermit<'_, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct quiescent::rotating_read_domain::RotatingRetirementDomain<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage>
-impl<Q: quiescent::rotating_read_domain::RetirementStorage> quiescent::rotating_read_domain::RotatingRetirementDomain<DEFAULT_STRIPE_COUNT, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<DEFAULT_STRIPE_COUNT, Q>::current_thread_may_be_reading(&self) -> bool
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<DEFAULT_STRIPE_COUNT, Q>::enter_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, DEFAULT_STRIPE_COUNT>, quiescent::rotating_read_domain::DomainClosed>
-pub unsafe fn quiescent::rotating_read_domain::RotatingRetirementDomain<DEFAULT_STRIPE_COUNT, Q>::enter_owned_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadOwnedPermit<DEFAULT_STRIPE_COUNT>, quiescent::rotating_read_domain::DomainClosed>
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::current_generation(&self) -> quiescent::rotating_read_domain::GenerationIndex
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::enter(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::observe_queue_len<R>(&self, usize, impl core::ops::function::FnOnce(usize) -> R) -> R
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::queue_len(&self, usize) -> usize
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::register_retired<R>(&self, impl core::ops::function::FnOnce(quiescent::rotating_read_domain::GenerationIndex, quiescent::rotating_read_domain::RetirementRegistration<'_, Q>) -> R) -> R
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::register_retired_with_hook<R>(&self, impl core::ops::function::Fn(quiescent::rotating_read_domain::GenerationIndex), impl core::ops::function::FnOnce(quiescent::rotating_read_domain::GenerationIndex, quiescent::rotating_read_domain::RetirementRegistration<'_, Q>) -> R) -> R
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::try_observe_queue_lengths<R>(&self, impl core::ops::function::FnOnce([usize; 2]) -> R) -> core::option::Option<R>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::try_queue_lens(&self) -> core::option::Option<[usize; 2]>
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::new() -> Self
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::poll_quiesce(&self) -> core::option::Option<core::result::Result<quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>, quiescent::rotating_read_domain::DomainClosed>>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::quiesce(&self) -> core::result::Result<(core::option::Option<quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>>, quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>), quiescent::rotating_read_domain::DomainClosed>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::seal_and_wait(&self) -> quiescent::rotating_read_domain::ClosedRetirement<'_, N, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::try_quiesce_if_idle(&self) -> core::option::Option<core::result::Result<quiescent::rotating_read_domain::DisposableBatch<'_, N, Q>, quiescent::rotating_read_domain::DomainClosed>>
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> core::default::Default for quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::default() -> Self
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> core::fmt::Debug for quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<const N: usize, Q: quiescent::rotating_read_domain::RetirementStorage> core::ops::drop::Drop for quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>
-pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<N, Q>::drop(&mut self)
+pub struct quiescent::rotating_read_domain::RotatingRetirementDomain<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::current_generation(&self) -> quiescent::rotating_read_domain::GenerationIndex
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::current_thread_may_be_reading(&self) -> bool
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter_detached(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter_detached_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::new() -> Self
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::observe_queue_len<R>(&self, quiescent::rotating_read_domain::GenerationIndex, impl core::ops::function::FnOnce(usize) -> R) -> R
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::queue_len(&self, quiescent::rotating_read_domain::GenerationIndex) -> usize
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::register_retired<R>(&self, impl core::ops::function::FnOnce(quiescent::rotating_read_domain::GenerationIndex, quiescent::rotating_read_domain::RetirementRegistration<'_, Q>) -> R) -> R
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::try_observe_queue_lengths<R>(&self, impl core::ops::function::FnOnce([usize; 2]) -> R) -> core::option::Option<R>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::try_queue_lens(&self) -> core::option::Option<[usize; 2]>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::poll_quiesce(&self) -> core::option::Option<core::result::Result<quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>, quiescent::rotating_read_domain::DomainClosed>>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::quiesce(&self) -> core::result::Result<(core::option::Option<quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>>, quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>), quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::seal_and_wait(&self) -> quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::try_quiesce_if_idle(&self) -> core::option::Option<core::result::Result<quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>, quiescent::rotating_read_domain::DomainClosed>>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::default::Default for quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::default() -> Self
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::ops::drop::Drop for quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::drop(&mut self)
 pub trait quiescent::rotating_read_domain::RetirementStorage: quiescent::rotating_read_domain::retirement::storage::Sealed + core::default::Default
 pub type quiescent::rotating_read_domain::RetirementStorage::Item
 impl<A: smallvec::Array> quiescent::rotating_read_domain::RetirementStorage for smallvec::SmallVec<A>
@@ -310,6 +339,7 @@ pub fn quiescent::service_slot::ServiceSeal<R, S>::into_parts(self) -> (core::op
 #[non_exhaustive] pub enum quiescent::service_slot::ServiceSlotError<E>
 pub quiescent::service_slot::ServiceSlotError::Closed
 pub quiescent::service_slot::ServiceSlotError::Fault(quiescent::service_slot::ServiceFault<E>)
+pub quiescent::service_slot::ServiceSlotError::InvalidState
 impl<E: core::error::Error + 'static> core::error::Error for quiescent::service_slot::ServiceSlotError<E>
 pub fn quiescent::service_slot::ServiceSlotError<E>::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl<E: core::fmt::Display> core::fmt::Display for quiescent::service_slot::ServiceSlotError<E>
@@ -317,6 +347,8 @@ pub fn quiescent::service_slot::ServiceSlotError<E>::fmt(&self, &mut core::fmt::
 pub struct quiescent::service_slot::DetachedGenerationServiceRead<R>
 impl<R: core::fmt::Debug> core::fmt::Debug for quiescent::service_slot::DetachedGenerationServiceRead<R>
 pub fn quiescent::service_slot::DetachedGenerationServiceRead<R>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<R: core::marker::Sync> core::marker::Send for quiescent::service_slot::DetachedGenerationServiceRead<R>
+impl<R: core::marker::Sync> core::marker::Sync for quiescent::service_slot::DetachedGenerationServiceRead<R>
 impl<R> core::ops::deref::Deref for quiescent::service_slot::DetachedGenerationServiceRead<R>
 pub type quiescent::service_slot::DetachedGenerationServiceRead<R>::Target = R
 pub fn quiescent::service_slot::DetachedGenerationServiceRead<R>::deref(&self) -> &Self::Target
@@ -325,14 +357,18 @@ impl<R> quiescent::service_slot::GenerationServiceRead<'_, R>
 pub unsafe fn quiescent::service_slot::GenerationServiceRead<'_, R>::detach(self) -> quiescent::service_slot::DetachedGenerationServiceRead<R>
 impl<R: core::fmt::Debug> core::fmt::Debug for quiescent::service_slot::GenerationServiceRead<'_, R>
 pub fn quiescent::service_slot::GenerationServiceRead<'_, R>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<R: core::marker::Sync> core::marker::Send for quiescent::service_slot::GenerationServiceRead<'_, R>
+impl<R: core::marker::Sync> core::marker::Sync for quiescent::service_slot::GenerationServiceRead<'_, R>
 impl<R> core::ops::deref::Deref for quiescent::service_slot::GenerationServiceRead<'_, R>
 pub type quiescent::service_slot::GenerationServiceRead<'_, R>::Target = R
 pub fn quiescent::service_slot::GenerationServiceRead<'_, R>::deref(&self) -> &Self::Target
 pub struct quiescent::service_slot::GenerationServiceSlot<C, R, E>
 impl<C, R, E: core::clone::Clone> quiescent::service_slot::GenerationServiceSlot<C, R, E>
-pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::read(&self, impl core::ops::function::FnOnce(C) -> core::result::Result<alloc::boxed::Box<R>, E>, impl core::ops::function::FnOnce(&R)) -> core::result::Result<quiescent::service_slot::GenerationServiceRead<'_, R>, quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::read(&self, impl core::ops::function::FnOnce(C) -> core::result::Result<alloc::boxed::Box<R>, E>) -> core::result::Result<quiescent::service_slot::GenerationServiceRead<'_, R>, quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::read_with_hook(&self, impl core::ops::function::FnOnce(C) -> core::result::Result<alloc::boxed::Box<R>, E>, impl core::ops::function::FnOnce(&R)) -> core::result::Result<quiescent::service_slot::GenerationServiceRead<'_, R>, quiescent::service_slot::ServiceSlotError<E>>
 impl<C, R, E: core::clone::Clone> quiescent::service_slot::GenerationServiceSlot<C, R, E>
-pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::seal<S>(&self, impl core::ops::function::FnOnce() -> S, impl core::ops::function::FnOnce(&R) -> core::result::Result<S, E>) -> core::result::Result<quiescent::service_slot::ServiceSeal<R, S>, quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::seal(&self) -> core::result::Result<core::option::Option<alloc::boxed::Box<R>>, quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::seal_with<S>(&self, impl core::ops::function::FnOnce() -> S, impl core::ops::function::FnOnce(&R) -> core::result::Result<S, E>) -> core::result::Result<quiescent::service_slot::ServiceSeal<R, S>, quiescent::service_slot::ServiceSlotError<E>>
 impl<C, R, E> quiescent::service_slot::GenerationServiceSlot<C, R, E>
 pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::arm(&self, C) -> core::result::Result<(), quiescent::service_slot::ServiceSlotError<E>>
 pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::disarm(&self) -> core::result::Result<(), quiescent::service_slot::ServiceSlotError<E>>
@@ -349,6 +385,8 @@ pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::drop(&mut self)
 pub struct quiescent::service_slot::ReplaceableServiceRead<'slot, R>
 impl<R: core::fmt::Debug> core::fmt::Debug for quiescent::service_slot::ReplaceableServiceRead<'_, R>
 pub fn quiescent::service_slot::ReplaceableServiceRead<'_, R>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<R: core::marker::Sync> core::marker::Send for quiescent::service_slot::ReplaceableServiceRead<'_, R>
+impl<R: core::marker::Sync> core::marker::Sync for quiescent::service_slot::ReplaceableServiceRead<'_, R>
 impl<R> core::ops::deref::Deref for quiescent::service_slot::ReplaceableServiceRead<'_, R>
 pub type quiescent::service_slot::ReplaceableServiceRead<'_, R>::Target = R
 pub fn quiescent::service_slot::ReplaceableServiceRead<'_, R>::deref(&self) -> &Self::Target
@@ -356,13 +394,14 @@ pub struct quiescent::service_slot::ReplaceableServiceSlot<R>
 impl<R> quiescent::service_slot::ReplaceableServiceSlot<R>
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::close(&self) -> core::option::Option<quiescent::service_slot::RetiredService<R>>
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::close_with_guard<G>(&self, impl core::ops::function::FnOnce() -> G) -> core::option::Option<quiescent::service_slot::RetiredService<R>>
-pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace_with<E>(&self, alloc::boxed::Box<R>, impl core::ops::function::FnOnce(bool, core::option::Option<&R>) -> core::result::Result<(), E>) -> core::result::Result<core::option::Option<quiescent::service_slot::RetiredService<R>>, E>
-pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace_with_guard<E, G>(&self, alloc::boxed::Box<R>, impl core::ops::function::FnOnce(bool, core::option::Option<&R>) -> core::result::Result<G, E>) -> core::result::Result<core::option::Option<quiescent::service_slot::RetiredService<R>>, E>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace(&self, R) -> core::option::Option<quiescent::service_slot::RetiredService<R>>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace_with<E>(&self, alloc::boxed::Box<R>, impl core::ops::function::FnOnce(core::option::Option<&R>) -> core::result::Result<(), E>) -> core::result::Result<core::option::Option<quiescent::service_slot::RetiredService<R>>, E>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace_with_guard<E, G>(&self, alloc::boxed::Box<R>, impl core::ops::function::FnOnce(core::option::Option<&R>) -> core::result::Result<G, E>) -> core::result::Result<core::option::Option<quiescent::service_slot::RetiredService<R>>, E>
 impl<R> quiescent::service_slot::ReplaceableServiceSlot<R>
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::is_active(&self) -> bool
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::is_empty(&self) -> bool
 pub const fn quiescent::service_slot::ReplaceableServiceSlot<R>::new() -> Self
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::read_if_ready(&self) -> core::option::Option<quiescent::service_slot::ReplaceableServiceRead<'_, R>>
-pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::reset(&self) -> core::result::Result<(), quiescent::service_slot::ResetError>
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::with_published(&self, impl core::ops::function::FnOnce(core::option::Option<&R>))
 impl<R> core::default::Default for quiescent::service_slot::ReplaceableServiceSlot<R>
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::default() -> Self
@@ -370,17 +409,17 @@ impl<R> core::fmt::Debug for quiescent::service_slot::ReplaceableServiceSlot<R>
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<R> core::ops::drop::Drop for quiescent::service_slot::ReplaceableServiceSlot<R>
 pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::drop(&mut self)
-pub struct quiescent::service_slot::ResetError
-impl core::error::Error for quiescent::service_slot::ResetError
-impl core::fmt::Display for quiescent::service_slot::ResetError
-pub fn quiescent::service_slot::ResetError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::service_slot::RetiredService<R>
 impl<R> quiescent::service_slot::RetiredService<R>
 pub fn quiescent::service_slot::RetiredService<R>::into_inner(self) -> alloc::boxed::Box<R>
 impl<R> core::ops::deref::Deref for quiescent::service_slot::RetiredService<R>
 pub type quiescent::service_slot::RetiredService<R>::Target = R
 pub fn quiescent::service_slot::RetiredService<R>::deref(&self) -> &Self::Target
+impl<R> core::ops::deref::DerefMut for quiescent::service_slot::RetiredService<R>
+pub fn quiescent::service_slot::RetiredService<R>::deref_mut(&mut self) -> &mut Self::Target
 pub mod quiescent::thread_affine
+pub enum quiescent::thread_affine::BindingEmpty
+pub enum quiescent::thread_affine::BindingOccupied
 pub enum quiescent::thread_affine::BindingState<'slot, T: 'static>
 pub quiescent::thread_affine::BindingState::Empty(quiescent::thread_affine::BindingTxn<'slot, T, quiescent::thread_affine::BindingEmpty>)
 pub quiescent::thread_affine::BindingState::Occupied(quiescent::thread_affine::BindingTxn<'slot, T, quiescent::thread_affine::BindingOccupied>)
@@ -398,7 +437,6 @@ pub quiescent::thread_affine::ThreadAffineError::WrongThread
 impl core::error::Error for quiescent::thread_affine::ThreadAffineError
 impl core::fmt::Display for quiescent::thread_affine::ThreadAffineError
 pub fn quiescent::thread_affine::ThreadAffineError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct quiescent::thread_affine::BindingEmpty
 pub struct quiescent::thread_affine::BindingInstallError<'slot, T: 'static>
 pub quiescent::thread_affine::BindingInstallError::reason: quiescent::thread_affine::ThreadAffineError
 pub quiescent::thread_affine::BindingInstallError::transaction: quiescent::thread_affine::BindingTxn<'slot, T, quiescent::thread_affine::BindingEmpty>
@@ -407,12 +445,15 @@ impl<T: 'static> core::fmt::Display for quiescent::thread_affine::BindingInstall
 pub fn quiescent::thread_affine::BindingInstallError<'_, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<T: core::fmt::Debug + 'static> core::error::Error for quiescent::thread_affine::BindingInstallError<'_, T>
 pub fn quiescent::thread_affine::BindingInstallError<'_, T>::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
-pub struct quiescent::thread_affine::BindingOccupied
-pub struct quiescent::thread_affine::BindingReleased
+pub struct quiescent::thread_affine::BindingReleased(_)
 pub struct quiescent::thread_affine::BindingTransitionError<'slot, T: 'static, State>
 pub quiescent::thread_affine::BindingTransitionError::reason: quiescent::thread_affine::ThreadAffineError
 pub quiescent::thread_affine::BindingTransitionError::transaction: quiescent::thread_affine::BindingTxn<'slot, T, State>
+impl<T: 'static, State> core::error::Error for quiescent::thread_affine::BindingTransitionError<'_, T, State>
+pub fn quiescent::thread_affine::BindingTransitionError<'_, T, State>::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl<T: 'static, State> core::fmt::Debug for quiescent::thread_affine::BindingTransitionError<'_, T, State>
+pub fn quiescent::thread_affine::BindingTransitionError<'_, T, State>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: 'static, State> core::fmt::Display for quiescent::thread_affine::BindingTransitionError<'_, T, State>
 pub fn quiescent::thread_affine::BindingTransitionError<'_, T, State>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::thread_affine::BindingTxn<'slot, T: 'static, State>
 impl<'slot, T: 'static, State> quiescent::thread_affine::BindingTxn<'slot, T, State>
@@ -431,15 +472,6 @@ pub fn quiescent::thread_affine::ThreadAffineAccess<'slot, T>::has_value(&self) 
 pub fn quiescent::thread_affine::ThreadAffineAccess<'slot, T>::with_mut<R>(&self, impl core::ops::function::FnOnce(&mut T) -> R) -> core::result::Result<R, quiescent::thread_affine::ThreadAffineError>
 impl<T: 'static> core::fmt::Debug for quiescent::thread_affine::ThreadAffineAccess<'_, T>
 pub fn quiescent::thread_affine::ThreadAffineAccess<'_, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct quiescent::thread_affine::ThreadAffineInstallError<T>
-pub quiescent::thread_affine::ThreadAffineInstallError::reason: quiescent::thread_affine::ThreadAffineError
-pub quiescent::thread_affine::ThreadAffineInstallError::value: T
-impl<T> quiescent::thread_affine::ThreadAffineInstallError<T>
-pub fn quiescent::thread_affine::ThreadAffineInstallError<T>::into_parts(self) -> (T, quiescent::thread_affine::ThreadAffineError)
-impl<T: core::fmt::Debug> core::error::Error for quiescent::thread_affine::ThreadAffineInstallError<T>
-pub fn quiescent::thread_affine::ThreadAffineInstallError<T>::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
-impl<T> core::fmt::Display for quiescent::thread_affine::ThreadAffineInstallError<T>
-pub fn quiescent::thread_affine::ThreadAffineInstallError<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct quiescent::thread_affine::ThreadAffineSlot<T: 'static>
 impl<T: 'static> quiescent::thread_affine::ThreadAffineSlot<T>
 pub fn quiescent::thread_affine::ThreadAffineSlot<T>::bind_current(&self) -> core::result::Result<quiescent::thread_affine::ThreadAffineAccess<'_, T>, quiescent::thread_affine::ThreadAffineError>
@@ -453,3 +485,187 @@ impl<T: 'static> core::default::Default for quiescent::thread_affine::ThreadAffi
 pub fn quiescent::thread_affine::ThreadAffineSlot<T>::default() -> Self
 impl<T: 'static> core::fmt::Debug for quiescent::thread_affine::ThreadAffineSlot<T>
 pub fn quiescent::thread_affine::ThreadAffineSlot<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::CaughtPanic
+impl core::error::Error for quiescent::panic::CaughtPanic
+impl core::fmt::Display for quiescent::panic::CaughtPanic
+pub fn quiescent::panic::CaughtPanic::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::DrainGate
+impl quiescent::drain_gate::DrainGate
+pub fn quiescent::drain_gate::DrainGate::active(&self) -> usize
+pub fn quiescent::drain_gate::DrainGate::control(&self) -> quiescent::drain_gate::GateControl<'_, quiescent::drain_gate::GateUnknown>
+pub fn quiescent::drain_gate::DrainGate::is_sealed(&self) -> bool
+pub const fn quiescent::drain_gate::DrainGate::new_open() -> Self
+pub const fn quiescent::drain_gate::DrainGate::new_sealed() -> Self
+pub fn quiescent::drain_gate::DrainGate::try_control(&self) -> core::option::Option<quiescent::drain_gate::GateControl<'_, quiescent::drain_gate::GateUnknown>>
+pub fn quiescent::drain_gate::DrainGate::try_enter(&self) -> core::result::Result<quiescent::drain_gate::DrainPermit<'_>, quiescent::drain_gate::Sealed>
+pub unsafe fn quiescent::drain_gate::DrainGate::try_enter_detached(&self) -> core::result::Result<quiescent::drain_gate::DetachedDrainPermit, quiescent::drain_gate::Sealed>
+pub fn quiescent::drain_gate::DrainGate::try_enter_owned(&'static self) -> core::result::Result<quiescent::drain_gate::OwnedDrainPermit, quiescent::drain_gate::Sealed>
+impl core::fmt::Debug for quiescent::drain_gate::DrainGate
+pub fn quiescent::drain_gate::DrainGate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::GenerationServiceSlot<C, R, E>
+impl<C, R, E: core::clone::Clone> quiescent::service_slot::GenerationServiceSlot<C, R, E>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::read(&self, impl core::ops::function::FnOnce(C) -> core::result::Result<alloc::boxed::Box<R>, E>) -> core::result::Result<quiescent::service_slot::GenerationServiceRead<'_, R>, quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::read_with_hook(&self, impl core::ops::function::FnOnce(C) -> core::result::Result<alloc::boxed::Box<R>, E>, impl core::ops::function::FnOnce(&R)) -> core::result::Result<quiescent::service_slot::GenerationServiceRead<'_, R>, quiescent::service_slot::ServiceSlotError<E>>
+impl<C, R, E: core::clone::Clone> quiescent::service_slot::GenerationServiceSlot<C, R, E>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::seal(&self) -> core::result::Result<core::option::Option<alloc::boxed::Box<R>>, quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::seal_with<S>(&self, impl core::ops::function::FnOnce() -> S, impl core::ops::function::FnOnce(&R) -> core::result::Result<S, E>) -> core::result::Result<quiescent::service_slot::ServiceSeal<R, S>, quiescent::service_slot::ServiceSlotError<E>>
+impl<C, R, E> quiescent::service_slot::GenerationServiceSlot<C, R, E>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::arm(&self, C) -> core::result::Result<(), quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::disarm(&self) -> core::result::Result<(), quiescent::service_slot::ServiceSlotError<E>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::is_empty(&self) -> bool
+pub const fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::new() -> Self
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::read_if_ready(&self) -> core::option::Option<quiescent::service_slot::GenerationServiceRead<'_, R>>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::with_published(&self, impl core::ops::function::FnOnce(core::option::Option<&R>))
+impl<C, R, E> core::default::Default for quiescent::service_slot::GenerationServiceSlot<C, R, E>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::default() -> Self
+impl<C, R, E> core::fmt::Debug for quiescent::service_slot::GenerationServiceSlot<C, R, E>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C, R, E> core::ops::drop::Drop for quiescent::service_slot::GenerationServiceSlot<C, R, E>
+pub fn quiescent::service_slot::GenerationServiceSlot<C, R, E>::drop(&mut self)
+pub struct quiescent::OperationGate
+impl quiescent::operation_gate::OperationGate
+pub fn quiescent::operation_gate::OperationGate::active(&self) -> usize
+pub fn quiescent::operation_gate::OperationGate::begin_close(&self)
+pub fn quiescent::operation_gate::OperationGate::close(&self) -> quiescent::operation_gate::TerminationWaitGuard<'_>
+pub fn quiescent::operation_gate::OperationGate::enter(&self) -> core::result::Result<quiescent::operation_gate::OperationGuard<'_>, quiescent::operation_gate::GateClosed>
+pub unsafe fn quiescent::operation_gate::OperationGate::enter_detached(&self) -> core::result::Result<quiescent::operation_gate::DetachedOperationGuard, quiescent::operation_gate::GateClosed>
+pub fn quiescent::operation_gate::OperationGate::enter_owned(&'static self) -> core::result::Result<quiescent::operation_gate::OwnedOperationGuard, quiescent::operation_gate::GateClosed>
+pub fn quiescent::operation_gate::OperationGate::is_closing(&self) -> bool
+pub const fn quiescent::operation_gate::OperationGate::new() -> Self
+impl core::default::Default for quiescent::operation_gate::OperationGate
+pub fn quiescent::operation_gate::OperationGate::default() -> Self
+impl core::fmt::Debug for quiescent::operation_gate::OperationGate
+pub fn quiescent::operation_gate::OperationGate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::PublishedOwner<T: ?core::marker::Sized>
+impl<T: ?core::marker::Sized> quiescent::published_owner::PublishedOwner<T>
+pub fn quiescent::published_owner::PublishedOwner<T>::as_non_null(&self) -> core::ptr::non_null::NonNull<T>
+pub fn quiescent::published_owner::PublishedOwner<T>::as_ptr(&self) -> *mut T
+pub fn quiescent::published_owner::PublishedOwner<T>::from_box(alloc::boxed::Box<T>) -> Self
+pub fn quiescent::published_owner::PublishedOwner<T>::into_box(self) -> alloc::boxed::Box<T>
+impl<T> quiescent::published_owner::PublishedOwner<T>
+pub fn quiescent::published_owner::PublishedOwner<T>::new(T) -> Self
+impl<T: ?core::marker::Sized + core::fmt::Debug> core::fmt::Debug for quiescent::published_owner::PublishedOwner<T>
+pub fn quiescent::published_owner::PublishedOwner<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: ?core::marker::Sized + core::marker::Send> core::marker::Send for quiescent::published_owner::PublishedOwner<T>
+impl<T: ?core::marker::Sized + core::marker::Sync> core::marker::Sync for quiescent::published_owner::PublishedOwner<T>
+impl<T: ?core::marker::Sized> core::convert::AsRef<T> for quiescent::published_owner::PublishedOwner<T>
+pub fn quiescent::published_owner::PublishedOwner<T>::as_ref(&self) -> &T
+impl<T: ?core::marker::Sized> core::ops::deref::Deref for quiescent::published_owner::PublishedOwner<T>
+pub type quiescent::published_owner::PublishedOwner<T>::Target = T
+pub fn quiescent::published_owner::PublishedOwner<T>::deref(&self) -> &T
+impl<T: ?core::marker::Sized> core::ops::drop::Drop for quiescent::published_owner::PublishedOwner<T>
+pub fn quiescent::published_owner::PublishedOwner<T>::drop(&mut self)
+pub struct quiescent::Quota
+impl quiescent::quota::Quota
+pub const fn quiescent::quota::Quota::limit(&self) -> usize
+pub const fn quiescent::quota::Quota::new(usize) -> Self
+pub fn quiescent::quota::Quota::try_acquire(&self) -> core::result::Result<quiescent::quota::QuotaPermit<'_>, quiescent::quota::QuotaExceeded>
+pub unsafe fn quiescent::quota::Quota::try_acquire_detached(&self) -> core::result::Result<quiescent::quota::DetachedQuotaPermit, quiescent::quota::QuotaExceeded>
+pub fn quiescent::quota::Quota::used(&self) -> usize
+impl core::fmt::Debug for quiescent::quota::Quota
+pub fn quiescent::quota::Quota::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::ReplaceableServiceSlot<R>
+impl<R> quiescent::service_slot::ReplaceableServiceSlot<R>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::close(&self) -> core::option::Option<quiescent::service_slot::RetiredService<R>>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::close_with_guard<G>(&self, impl core::ops::function::FnOnce() -> G) -> core::option::Option<quiescent::service_slot::RetiredService<R>>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace(&self, R) -> core::option::Option<quiescent::service_slot::RetiredService<R>>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace_with<E>(&self, alloc::boxed::Box<R>, impl core::ops::function::FnOnce(core::option::Option<&R>) -> core::result::Result<(), E>) -> core::result::Result<core::option::Option<quiescent::service_slot::RetiredService<R>>, E>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::replace_with_guard<E, G>(&self, alloc::boxed::Box<R>, impl core::ops::function::FnOnce(core::option::Option<&R>) -> core::result::Result<G, E>) -> core::result::Result<core::option::Option<quiescent::service_slot::RetiredService<R>>, E>
+impl<R> quiescent::service_slot::ReplaceableServiceSlot<R>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::is_active(&self) -> bool
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::is_empty(&self) -> bool
+pub const fn quiescent::service_slot::ReplaceableServiceSlot<R>::new() -> Self
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::read_if_ready(&self) -> core::option::Option<quiescent::service_slot::ReplaceableServiceRead<'_, R>>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::with_published(&self, impl core::ops::function::FnOnce(core::option::Option<&R>))
+impl<R> core::default::Default for quiescent::service_slot::ReplaceableServiceSlot<R>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::default() -> Self
+impl<R> core::fmt::Debug for quiescent::service_slot::ReplaceableServiceSlot<R>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<R> core::ops::drop::Drop for quiescent::service_slot::ReplaceableServiceSlot<R>
+pub fn quiescent::service_slot::ReplaceableServiceSlot<R>::drop(&mut self)
+pub struct quiescent::RollbackGuard<T: quiescent::rollback::Rollback>
+impl<T: quiescent::rollback::Rollback> quiescent::rollback::RollbackGuard<T>
+pub fn quiescent::rollback::RollbackGuard<T>::complete(self) -> T
+pub fn quiescent::rollback::RollbackGuard<T>::get(&self) -> &T
+pub fn quiescent::rollback::RollbackGuard<T>::get_mut(&mut self) -> &mut T
+pub fn quiescent::rollback::RollbackGuard<T>::new(T) -> Self
+impl<T: quiescent::rollback::Rollback + core::fmt::Debug> core::fmt::Debug for quiescent::rollback::RollbackGuard<T>
+pub fn quiescent::rollback::RollbackGuard<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: quiescent::rollback::Rollback> core::ops::drop::Drop for quiescent::rollback::RollbackGuard<T>
+pub fn quiescent::rollback::RollbackGuard<T>::drop(&mut self)
+pub struct quiescent::RotatingReadDomain<const N: usize>
+impl<const N: usize> quiescent::rotating_read_domain::RotatingReadDomain<N>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::current_generation(&self) -> quiescent::rotating_read_domain::GenerationIndex
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::current_thread_may_be_reading(&self) -> bool
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter_detached(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingReadDomain<N>::enter_detached_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::new() -> Self
+impl<const N: usize> quiescent::rotating_read_domain::RotatingReadDomain<N>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::quiesce<R>(&self, impl for<'drain> core::ops::function::FnMut(quiescent::rotating_read_domain::DrainedGeneration<'drain>) -> R) -> core::result::Result<(core::option::Option<R>, R), quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::seal_and_wait(&self) -> quiescent::rotating_read_domain::ClosedDomain<'_>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::try_quiesce<R>(&self, impl for<'drain> core::ops::function::FnMut(quiescent::rotating_read_domain::DrainedGeneration<'drain>) -> R) -> core::option::Option<core::result::Result<(core::option::Option<R>, R), quiescent::rotating_read_domain::DomainClosed>>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::try_quiesce_if_idle<R>(&self, impl for<'drain> core::ops::function::FnOnce(quiescent::rotating_read_domain::DrainedGeneration<'drain>) -> R) -> core::option::Option<core::result::Result<R, quiescent::rotating_read_domain::DomainClosed>>
+impl<const N: usize> core::default::Default for quiescent::rotating_read_domain::RotatingReadDomain<N>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::default() -> Self
+impl<const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::RotatingReadDomain<N>
+pub fn quiescent::rotating_read_domain::RotatingReadDomain<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::RotatingRetirementDomain<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::current_generation(&self) -> quiescent::rotating_read_domain::GenerationIndex
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::current_thread_may_be_reading(&self) -> bool
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::RotatingReadPermit<'_, N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter_detached(&self, usize) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub unsafe fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::enter_detached_current_thread(&self) -> core::result::Result<quiescent::rotating_read_domain::DetachedRotatingReadPermit<N>, quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::new() -> Self
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::observe_queue_len<R>(&self, quiescent::rotating_read_domain::GenerationIndex, impl core::ops::function::FnOnce(usize) -> R) -> R
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::queue_len(&self, quiescent::rotating_read_domain::GenerationIndex) -> usize
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::register_retired<R>(&self, impl core::ops::function::FnOnce(quiescent::rotating_read_domain::GenerationIndex, quiescent::rotating_read_domain::RetirementRegistration<'_, Q>) -> R) -> R
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::try_observe_queue_lengths<R>(&self, impl core::ops::function::FnOnce([usize; 2]) -> R) -> core::option::Option<R>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::try_queue_lens(&self) -> core::option::Option<[usize; 2]>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::poll_quiesce(&self) -> core::option::Option<core::result::Result<quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>, quiescent::rotating_read_domain::DomainClosed>>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::quiesce(&self) -> core::result::Result<(core::option::Option<quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>>, quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>), quiescent::rotating_read_domain::DomainClosed>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::seal_and_wait(&self) -> quiescent::rotating_read_domain::ClosedRetirement<'_, Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::try_quiesce_if_idle(&self) -> core::option::Option<core::result::Result<quiescent::rotating_read_domain::DisposableBatch<'_, Q, N>, quiescent::rotating_read_domain::DomainClosed>>
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::default::Default for quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::default() -> Self
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::fmt::Debug for quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core::ops::drop::Drop for quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>
+pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::drop(&mut self)
+pub struct quiescent::StripedDrainGate<const N: usize>
+impl<const N: usize> quiescent::drain_gate::StripedDrainGate<N>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::active(&self) -> usize
+pub fn quiescent::drain_gate::StripedDrainGate<N>::control(&self) -> quiescent::drain_gate::StripedGateControl<'_, quiescent::drain_gate::GateUnknown, N>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::is_sealed(&self) -> bool
+pub const fn quiescent::drain_gate::StripedDrainGate<N>::new_open() -> Self
+pub const fn quiescent::drain_gate::StripedDrainGate<N>::new_sealed() -> Self
+pub fn quiescent::drain_gate::StripedDrainGate<N>::try_control(&self) -> core::option::Option<quiescent::drain_gate::StripedGateControl<'_, quiescent::drain_gate::GateUnknown, N>>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter(&self, usize) -> core::result::Result<quiescent::drain_gate::StripedDrainPermit<'_, N>, quiescent::drain_gate::Sealed>
+pub unsafe fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_detached(&self, usize) -> core::result::Result<quiescent::drain_gate::DetachedStripedDrainPermit<N>, quiescent::drain_gate::Sealed>
+impl<const N: usize> quiescent::drain_gate::StripedDrainGate<N>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_current(&self) -> core::result::Result<quiescent::drain_gate::StripedDrainPermit<'_, N>, quiescent::drain_gate::Sealed>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_owned(&'static self, usize) -> core::result::Result<quiescent::drain_gate::StripedOwnedDrainPermit<N>, quiescent::drain_gate::Sealed>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::try_enter_owned_current(&'static self) -> core::result::Result<quiescent::drain_gate::StripedOwnedDrainPermit<N>, quiescent::drain_gate::Sealed>
+impl<const N: usize> core::fmt::Debug for quiescent::drain_gate::StripedDrainGate<N>
+pub fn quiescent::drain_gate::StripedDrainGate<N>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct quiescent::ThreadAffineSlot<T: 'static>
+impl<T: 'static> quiescent::thread_affine::ThreadAffineSlot<T>
+pub fn quiescent::thread_affine::ThreadAffineSlot<T>::bind_current(&self) -> core::result::Result<quiescent::thread_affine::ThreadAffineAccess<'_, T>, quiescent::thread_affine::ThreadAffineError>
+pub fn quiescent::thread_affine::ThreadAffineSlot<T>::bind_current_with_origin(&self) -> core::result::Result<(quiescent::thread_affine::ThreadAffineAccess<'_, T>, bool), quiescent::thread_affine::ThreadAffineError>
+pub fn quiescent::thread_affine::ThreadAffineSlot<T>::has_value(&self, &quiescent::thread_affine::ThreadAffineAccess<'_, T>) -> core::result::Result<bool, quiescent::thread_affine::ThreadAffineError>
+pub const fn quiescent::thread_affine::ThreadAffineSlot<T>::new() -> Self
+pub fn quiescent::thread_affine::ThreadAffineSlot<T>::with_mut<R>(&self, &quiescent::thread_affine::ThreadAffineAccess<'_, T>, impl core::ops::function::FnOnce(&mut T) -> R) -> core::result::Result<R, quiescent::thread_affine::ThreadAffineError>
+impl<T: 'static> quiescent::thread_affine::ThreadAffineSlot<T>
+pub fn quiescent::thread_affine::ThreadAffineSlot<T>::binding<'slot>(&'slot self, &quiescent::thread_affine::ThreadAffineAccess<'_, T>) -> core::result::Result<quiescent::thread_affine::BindingState<'slot, T>, quiescent::thread_affine::ThreadAffineError>
+impl<T: 'static> core::default::Default for quiescent::thread_affine::ThreadAffineSlot<T>
+pub fn quiescent::thread_affine::ThreadAffineSlot<T>::default() -> Self
+impl<T: 'static> core::fmt::Debug for quiescent::thread_affine::ThreadAffineSlot<T>
+pub fn quiescent::thread_affine::ThreadAffineSlot<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait quiescent::Rollback
+pub fn quiescent::Rollback::rollback(self)
+pub fn quiescent::catch_no_unwind<T>(impl core::ops::function::FnOnce() -> T + core::panic::unwind_safe::UnwindSafe) -> core::result::Result<T, quiescent::panic::CaughtPanic>
+pub fn quiescent::contain_panic<T>(std::thread::Result<T>) -> core::result::Result<T, quiescent::panic::CaughtPanic>

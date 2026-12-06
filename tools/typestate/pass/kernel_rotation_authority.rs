@@ -5,7 +5,7 @@ fn consume(pending: PendingRotation<'_, 1>) -> usize {
     let (_authority, value) = pending.wait().run(|_| 42);
     value
 }
-fn queues(owner: &RotatingRetirementDomain<1, Vec<usize>>) {
+fn queues(owner: &RotatingRetirementDomain<Vec<usize>, 1>) {
     owner.register_retired(|_, mut registration| registration.append(1));
     let (pending, current) = owner.quiesce().unwrap();
     for batch in pending.into_iter().chain(std::iter::once(current)) {

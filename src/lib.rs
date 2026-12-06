@@ -18,8 +18,13 @@
 //! Internal accounting violations are fail-stop: the process aborts instead of
 //! continuing with corrupted state.
 //!
-//! [`rotating_read_domain::RetirementStorage`] is implemented for `Vec` and
-//! [`smallvec::SmallVec`], so `smallvec` 1.x is a public dependency.
+//! [`rotating_read_domain::RetirementStorage`] is implemented for `Vec`, and
+//! for `smallvec::SmallVec` when the optional `smallvec` feature is enabled.
+//!
+//! # Crate features
+//!
+//! - `smallvec`: implements [`rotating_read_domain::RetirementStorage`] for
+//!   `smallvec::SmallVec` (opt-in public dependency on `smallvec` 1.x).
 //!
 //! The crate has no platform-specific dependencies. It was extracted from the
 //! [`xlfn`](https://crates.io/crates/xlfn) Excel add-in framework. Several
@@ -53,6 +58,16 @@ mod sealable_counter;
 pub mod service_slot;
 mod sync;
 pub mod thread_affine;
+
+pub use drain_gate::{DrainGate, StripedDrainGate};
+pub use operation_gate::OperationGate;
+pub use panic::{CaughtPanic, catch_no_unwind, contain_panic};
+pub use published_owner::PublishedOwner;
+pub use quota::Quota;
+pub use rollback::{Rollback, RollbackGuard};
+pub use rotating_read_domain::{RotatingReadDomain, RotatingRetirementDomain};
+pub use service_slot::{GenerationServiceSlot, ReplaceableServiceSlot};
+pub use thread_affine::ThreadAffineSlot;
 
 /// Compiles and runs the README examples as doctests.
 #[cfg(doctest)]

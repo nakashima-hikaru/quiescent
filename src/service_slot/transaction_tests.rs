@@ -18,28 +18,28 @@ fn miri_initialization_claim_excludes_competing_administration_during_callbacks(
     let slot = GenerationServiceSlot::<(), u32, ()>::new();
     slot.arm(()).unwrap();
     let read = slot
-        .read(
+        .read_with_hook(
             |()| {
-                assert!(matches!(slot.arm(()), Err(ServiceSlotError::Closed)));
-                assert!(matches!(slot.disarm(), Err(ServiceSlotError::Closed)));
+                assert!(matches!(slot.arm(()), Err(ServiceSlotError::InvalidState)));
+                assert!(matches!(slot.disarm(), Err(ServiceSlotError::InvalidState)));
                 Ok(Box::new(17))
             },
             |value| {
                 assert_eq!(*value, 17);
-                assert!(matches!(slot.arm(()), Err(ServiceSlotError::Closed)));
-                assert!(matches!(slot.disarm(), Err(ServiceSlotError::Closed)));
+                assert!(matches!(slot.arm(()), Err(ServiceSlotError::InvalidState)));
+                assert!(matches!(slot.disarm(), Err(ServiceSlotError::InvalidState)));
             },
         )
         .unwrap();
     assert_eq!(*read, 17);
     drop(read);
     let sealed = slot
-        .seal(
+        .seal_with(
             || (),
             |value| {
                 assert_eq!(*value, 17);
-                assert!(matches!(slot.arm(()), Err(ServiceSlotError::Closed)));
-                assert!(matches!(slot.disarm(), Err(ServiceSlotError::Closed)));
+                assert!(matches!(slot.arm(()), Err(ServiceSlotError::InvalidState)));
+                assert!(matches!(slot.disarm(), Err(ServiceSlotError::InvalidState)));
                 Ok(())
             },
         )
@@ -56,7 +56,7 @@ fn miri_initialization_callback_panic_drops_unpublished_candidate_once() {
     let initializing = Arc::clone(&slot);
     let candidate_drops = Arc::clone(&drops);
     let initializer = std::thread::spawn(move || {
-        let _result = initializing.read(
+        let _result = initializing.read_with_hook(
             |_| Ok(Box::new(DropProbe(candidate_drops))),
             |_| panic!("injected initialization callback panic"),
         );
@@ -66,10 +66,7 @@ fn miri_initialization_callback_panic_drops_unpublished_candidate_once() {
     assert!(slot.published.load(Ordering::Acquire).is_null());
     assert!(slot.readers.is_sealed());
     assert!(matches!(
-        slot.read(
-            |_| panic!("faulted service must not initialize again"),
-            |_| {}
-        ),
+        slot.read(|_| panic!("faulted service must not initialize again")),
         Err(ServiceSlotError::Fault(ServiceFault::Panicked))
     ));
     slot.disarm().unwrap();
@@ -92,20 +89,20 @@ fn miri_shutdown_error_clone_panic_quarantines_original_allocation() {
     let slot = Arc::new(GenerationServiceSlot::<(), DropProbe, ClonePanics>::new());
     slot.arm(()).unwrap();
     let read = slot
-        .read(|_| Ok(Box::new(DropProbe(Arc::clone(&drops)))), |_| {})
+        .read(|_| Ok(Box::new(DropProbe(Arc::clone(&drops)))))
         .unwrap();
     let original_address = std::ptr::from_ref(&*read).addr();
     drop(read);
     let sealing = Arc::clone(&slot);
     let sealer = std::thread::spawn(move || {
-        let _result = sealing.seal(|| (), |_| Err::<(), _>(ClonePanics));
+        let _result = sealing.seal_with(|| (), |_| Err::<(), _>(ClonePanics));
     });
     assert!(sealer.join().is_err());
     assert_eq!(drops.load(Ordering::Relaxed), 0);
     assert!(slot.published.load(Ordering::Acquire).is_null());
     assert!(slot.read_if_ready().is_none());
     assert!(matches!(
-        slot.seal(|| (), |_| Ok(())),
+        slot.seal_with(|| (), |_| Ok(())),
         Err(ServiceSlotError::Fault(ServiceFault::Panicked))
     ));
 

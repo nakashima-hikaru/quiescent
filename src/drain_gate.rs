@@ -132,6 +132,37 @@ fn wait_for_idle<W: IdleWait>(
         idle.lock(), register_and_observe(), idle.wait(guard), drop(registration), drop(guard);)
 }
 
+fn wait_for_idle_timeout(
+    idle: &IdleNotification,
+    timeout: std::time::Duration,
+    mut register_and_observe_idle: impl FnMut() -> bool,
+    clear: impl FnOnce(),
+) -> bool {
+    let deadline = std::time::Instant::now().checked_add(timeout);
+    let registration = WaitRegistration(Some(clear));
+    let mut guard = idle.lock();
+    loop {
+        if register_and_observe_idle() {
+            drop(registration);
+            drop(guard);
+            return true;
+        }
+        let timed_out = match deadline {
+            Some(deadline) => idle.changed.wait_until(&mut guard, deadline).timed_out(),
+            None => {
+                idle.changed.wait(&mut guard);
+                false
+            }
+        };
+        if timed_out {
+            let is_idle = register_and_observe_idle();
+            drop(registration);
+            drop(guard);
+            return is_idle;
+        }
+    }
+}
+
 /// Default stripe count for scalable concurrency without false sharing or cache-line bouncing.
 pub const DEFAULT_STRIPE_COUNT: usize = 32;
 
@@ -181,8 +212,7 @@ impl DrainGate {
         }
     }
 
-    /// [DG-1] Holding an active permit guarantees active > 0.
-    /// [DG-2] Returns Err(Sealed) if the gate has been sealed.
+    /// Acquires a permit, or returns [`Sealed`] if the gate is sealed.
     #[inline]
     pub fn try_enter(&self) -> Result<DrainPermit<'_>, Sealed> {
         self.counter.try_acquire()?;
@@ -212,14 +242,9 @@ impl DrainGate {
         GateControl::try_claim(self)
     }
 
-    /// Acquires an owned permit from a process-lifetime gate.
+    /// Acquires an owned permit from a process-lifetime (`'static`) gate.
     ///
-    /// This is the temporal-lifetime counterpart of an owning reference: the
-    /// gate owner must seal and drain every permit before reclaiming the
-    /// pointed-to object.
-    ///
-    /// [DG-1] Live permit ensures gate active count > 0.
-    /// [DG-2] Rejects admission once sealed.
+    /// Returns [`Sealed`] if the gate is sealed.
     #[inline]
     pub fn try_enter_owned(&'static self) -> Result<OwnedDrainPermit, Sealed> {
         self.counter.try_acquire()?;
@@ -283,6 +308,17 @@ impl DrainGate {
         self.counter.seal();
     }
 
+    fn try_seal_if_idle(&self) -> bool {
+        self.counter.try_seal_if_idle()
+    }
+
+    fn try_wait_until_idle(&self) -> bool {
+        let Some(_guard) = self.idle.lock.try_lock() else {
+            return false;
+        };
+        self.counter.active() == 0
+    }
+
     /// Waits for an idle observation. Seal admission first when that
     /// observation must remain valid for reclamation or shutdown.
     fn wait_until_idle(&self, _claim: &MutexGuard<'_, ()>) {
@@ -291,6 +327,19 @@ impl DrainGate {
             || self.counter.mark_waiting(),
             || self.counter.clear_waiting(),
         );
+    }
+
+    fn wait_until_idle_timeout(
+        &self,
+        _claim: &MutexGuard<'_, ()>,
+        timeout: std::time::Duration,
+    ) -> bool {
+        wait_for_idle_timeout(
+            &self.idle,
+            timeout,
+            || self.counter.mark_waiting() == 0,
+            || self.counter.clear_waiting(),
+        )
     }
 
     #[inline]
@@ -325,6 +374,7 @@ impl std::fmt::Debug for DrainGate {
 }
 
 /// One active admission held in a [`DrainGate`].
+#[must_use = "retain the permit until the admitted work completes"]
 #[derive(Debug)]
 pub struct DrainPermit<'a> {
     gate: &'a DrainGate,
@@ -344,9 +394,17 @@ impl Drop for DrainPermit<'_> {
 }
 
 /// An active admission whose gate has process lifetime.
+#[must_use = "retain the permit until the admitted work completes"]
 #[derive(Debug)]
 pub struct OwnedDrainPermit {
     gate: &'static DrainGate,
+}
+
+impl OwnedDrainPermit {
+    /// Releases the permit. Equivalent to dropping it.
+    pub fn release(self) {
+        drop(self);
+    }
 }
 
 impl Drop for OwnedDrainPermit {
@@ -369,7 +427,7 @@ impl Drop for OwnedDrainPermit {
 /// use quiescent::drain_gate::StripedDrainGate;
 /// let _gate = StripedDrainGate::<0>::new_sealed();
 /// ```
-pub struct StripedDrainGate<const N: usize> {
+pub struct StripedDrainGate<const N: usize = DEFAULT_STRIPE_COUNT> {
     counters: [CachePadded<SealableCounter>; N],
     idle: IdleNotification,
     // Exclusive management authority. Never touched by admission or release.
@@ -526,37 +584,21 @@ impl<const N: usize> StripedDrainGate<N> {
         );
     }
 
-    #[cfg(not(miri))]
     fn wait_until_idle_timeout(
         &self,
         _claim: &MutexGuard<'_, ()>,
         timeout: std::time::Duration,
     ) -> bool {
-        let deadline = std::time::Instant::now() + timeout;
-        let registration = WaitRegistration(Some(|| {
-            self.counters
-                .iter()
-                .for_each(|counter| counter.clear_waiting());
-        }));
-        let mut guard = self.idle.lock();
-        loop {
-            if self.register_stripes_and_observe_idle() {
-                drop(registration);
-                drop(guard);
-                return true;
-            }
-            if self
-                .idle
-                .changed
-                .wait_until(&mut guard, deadline)
-                .timed_out()
-            {
-                let idle = self.register_stripes_and_observe_idle();
-                drop(registration);
-                drop(guard);
-                return idle;
-            }
-        }
+        wait_for_idle_timeout(
+            &self.idle,
+            timeout,
+            || self.register_stripes_and_observe_idle(),
+            || {
+                self.counters
+                    .iter()
+                    .for_each(|counter| counter.clear_waiting())
+            },
+        )
     }
 
     // Load-only poll: a failed call does not register future notification.
@@ -622,6 +664,10 @@ impl<const N: usize> StripedDrainGate<N> {
 impl<const N: usize> StripedDrainGate<N> {
     #[inline]
     /// Acquires a permit on `stripe` that borrows a `'static` gate and can be moved freely.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `stripe >= N`.
     pub fn try_enter_owned(
         &'static self,
         stripe: usize,
@@ -629,23 +675,18 @@ impl<const N: usize> StripedDrainGate<N> {
         self.counter(stripe).try_acquire()?;
         Ok(StripedOwnedDrainPermit { gate: self, stripe })
     }
-}
 
-impl StripedDrainGate<DEFAULT_STRIPE_COUNT> {
-    /// Attempts to enter using the calling thread's assigned stripe.
+    /// Attempts to enter using the calling thread's assigned stripe (modulo `N`).
     #[inline]
-    pub fn try_enter_current(
-        &self,
-    ) -> Result<StripedDrainPermit<'_, DEFAULT_STRIPE_COUNT>, Sealed> {
-        self.try_enter(current_thread_stripe())
+    pub fn try_enter_current(&self) -> Result<StripedDrainPermit<'_, N>, Sealed> {
+        self.try_enter(current_thread_stripe() % N)
     }
 
-    /// Attempts to enter and acquire an owned permit using the calling thread's assigned stripe.
+    /// Attempts to enter and acquire an owned permit using the calling thread's
+    /// assigned stripe (modulo `N`).
     #[inline]
-    pub fn try_enter_owned_current(
-        &'static self,
-    ) -> Result<StripedOwnedDrainPermit<DEFAULT_STRIPE_COUNT>, Sealed> {
-        self.try_enter_owned(current_thread_stripe())
+    pub fn try_enter_owned_current(&'static self) -> Result<StripedOwnedDrainPermit<N>, Sealed> {
+        self.try_enter_owned(current_thread_stripe() % N)
     }
 }
 
@@ -661,8 +702,9 @@ impl<const N: usize> std::fmt::Debug for StripedDrainGate<N> {
 }
 
 /// One active admission held in a [`StripedDrainGate`].
+#[must_use = "retain the permit until the admitted work completes"]
 #[derive(Debug)]
-pub struct StripedDrainPermit<'a, const N: usize> {
+pub struct StripedDrainPermit<'a, const N: usize = DEFAULT_STRIPE_COUNT> {
     gate: &'a StripedDrainGate<N>,
     stripe: usize,
 }
@@ -692,10 +734,18 @@ impl<const N: usize> Drop for StripedDrainPermit<'_, N> {
 }
 
 /// An owned active admission held in a [`StripedDrainGate`].
+#[must_use = "retain the permit until the admitted work completes"]
 #[derive(Debug)]
-pub struct StripedOwnedDrainPermit<const N: usize> {
+pub struct StripedOwnedDrainPermit<const N: usize = DEFAULT_STRIPE_COUNT> {
     gate: &'static StripedDrainGate<N>,
     stripe: usize,
+}
+
+impl<const N: usize> StripedOwnedDrainPermit<N> {
+    /// Releases the permit. Equivalent to dropping it.
+    pub fn release(self) {
+        drop(self);
+    }
 }
 
 impl<const N: usize> Drop for StripedOwnedDrainPermit<N> {
@@ -730,6 +780,10 @@ impl TerminalDrainGate {
     #[inline]
     pub(crate) fn try_enter(&self) -> Result<DrainPermit<'_>, Sealed> {
         self.gate.try_enter()
+    }
+    #[inline]
+    pub(crate) fn try_enter_owned(&'static self) -> Result<OwnedDrainPermit, Sealed> {
+        self.gate.try_enter_owned()
     }
     #[inline]
     pub(crate) unsafe fn try_enter_detached(&self) -> Result<DetachedDrainPermit, Sealed> {
@@ -956,6 +1010,30 @@ mod tests {
         drained_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         releaser.join().unwrap();
         waiter.join().unwrap();
+    }
+
+    #[test]
+    fn control_timeouts_try_wait_and_custom_stripe_current() {
+        let gate = DrainGate::new_open();
+        let permit = gate.try_enter().unwrap();
+        let control = gate.control();
+        let (control, idle) = control.wait_idle_timeout(Duration::from_millis(1));
+        assert!(!idle);
+        let control = control.try_seal_if_idle().unwrap_err();
+        let sealed = control.seal();
+        let sealed = sealed.try_wait().unwrap_err();
+        let sealed = sealed.wait_timeout(Duration::from_millis(1)).unwrap_err();
+        permit.release();
+        let drained = sealed.wait_timeout(Duration::MAX).unwrap();
+        let _open = drained.reopen();
+
+        let striped = StripedDrainGate::<3>::new_open();
+        let permit = striped.try_enter_current().unwrap();
+        let sealed = striped.control().seal();
+        let sealed = sealed.wait_timeout(Duration::from_millis(1)).unwrap_err();
+        permit.release();
+        let drained = sealed.wait_timeout(Duration::MAX).unwrap();
+        let _open = drained.reopen();
     }
 }
 

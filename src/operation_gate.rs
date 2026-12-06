@@ -5,7 +5,7 @@
     reason = "owned operation guards are audited non-owning shutdown capabilities"
 )]
 
-use crate::drain_gate::{DetachedDrainPermit, DrainPermit, TerminalDrainGate};
+use crate::drain_gate::{DetachedDrainPermit, DrainPermit, OwnedDrainPermit, TerminalDrainGate};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// Returned when an operation tries to enter a gate that is closing.
@@ -48,10 +48,8 @@ impl OperationGate {
         self.drain.active()
     }
 
-    /// Begins closing the gate to prevent new admissions.
-    ///
-    /// Formal theorem [OG-1]: After this linearization point (`drain.seal()`),
-    /// all future `enter` and `enter_owned` attempts will return `Err(GateClosed)`.
+    /// Begins closing the gate so all future admission attempts return
+    /// `Err(GateClosed)`.
     #[inline]
     pub fn begin_close(&self) {
         self.drain.seal();
@@ -59,34 +57,38 @@ impl OperationGate {
 
     /// Enters an operation producing an RAII-scoped [`OperationGuard`].
     ///
-    /// Formal theorem [OG-1], [OG-3]: Guarantees a live permit backed by active count.
-    /// Linearization point: `self.drain.try_enter()`.
+    /// Returns `Err(GateClosed)` if closing has already begun.
     #[inline]
     pub fn enter(&self) -> Result<OperationGuard<'_>, GateClosed> {
         let permit = self.drain.try_enter().map_err(|_| GateClosed)?;
         Ok(OperationGuard { _permit: permit })
     }
 
-    /// Enters an operation whose guard cannot borrow the gate directly.
+    /// Enters an operation from a process-lifetime (`'static`) gate, producing
+    /// an [`OwnedOperationGuard`] that can be moved freely without a borrow.
+    #[inline]
+    pub fn enter_owned(&'static self) -> Result<OwnedOperationGuard, GateClosed> {
+        let permit = self.drain.try_enter_owned().map_err(|_| GateClosed)?;
+        Ok(OwnedOperationGuard { _permit: permit })
+    }
+
+    /// Enters an operation whose guard cannot carry a borrow of the gate in its
+    /// type.
     ///
     /// # Safety
     ///
-    /// The owner must retain the gate through all accesses by the returned
-    /// guard, including its final release notification. Sealing and draining
-    /// this same gate synchronizes with that final access; the owner may then
-    /// be reclaimed if no other capability can access it.
-    ///
-    /// Formal theorem [OG-4]: Owned guard establishes a reclamation barrier until release.
-    pub unsafe fn enter_owned(&self) -> Result<OwnedOperationGuard, GateClosed> {
+    /// The owner must retain the gate at a stable address through all accesses
+    /// by the returned guard, including its final release notification. Sealing
+    /// and draining this same gate synchronizes with that final access; the
+    /// owner may then be reclaimed if no other capability can access it.
+    pub unsafe fn enter_detached(&self) -> Result<DetachedOperationGuard, GateClosed> {
         // SAFETY: the caller retains this gate through final release and drain.
         let permit = unsafe { self.drain.try_enter_detached() }.map_err(|_| GateClosed)?;
-        Ok(OwnedOperationGuard { _permit: permit })
+        Ok(DetachedOperationGuard { _permit: permit })
     }
 
     /// Refuses new operations and returns a guard whose
     /// [`wait`](TerminationWaitGuard::wait) blocks until admitted ones finish.
-    ///
-    /// Formal theorem [OG-1], [OG-2]: Marks gate closed and initiates drain barrier.
     pub fn close(&self) -> TerminationWaitGuard<'_> {
         self.begin_close();
         TerminationWaitGuard { gate: self }
@@ -94,21 +96,35 @@ impl OperationGate {
 }
 
 /// An admitted operation. The gate cannot finish draining until it is dropped.
+#[must_use = "retain the guard until the admitted operation completes"]
 pub struct OperationGuard<'a> {
     _permit: DrainPermit<'a>,
 }
 
+/// An admitted operation whose gate has process lifetime (`'static`).
+#[must_use = "retain the guard until the admitted operation completes"]
+pub struct OwnedOperationGuard {
+    _permit: OwnedDrainPermit,
+}
+
 /// An admitted operation that does not borrow its gate.
 ///
-/// Created by the unsafe [`OperationGate::enter_owned`], whose caller keeps
+/// Created by the unsafe [`OperationGate::enter_detached`], whose caller keeps
 /// the gate alive until this guard is released.
-pub struct OwnedOperationGuard {
+#[must_use = "retain the detached guard until the admitted operation completes"]
+pub struct DetachedOperationGuard {
     _permit: DetachedDrainPermit,
 }
 
 impl OwnedOperationGuard {
-    /// Explicit consuming counterpart of Drop. The exact gate is retained in
-    /// the permit; callers cannot release an unrelated operation count.
+    /// Leaves the gate. Equivalent to dropping the guard.
+    pub fn release(self) {
+        drop(self);
+    }
+}
+
+impl DetachedOperationGuard {
+    /// Leaves the gate. Equivalent to dropping the guard.
     pub fn release(self) {
         drop(self);
     }
@@ -130,8 +146,6 @@ pub struct TerminationWaitGuard<'a> {
 
 impl<'a> TerminationWaitGuard<'a> {
     /// Waits until all operations admitted before or during close have finished.
-    ///
-    /// Formal theorem [OG-2]: Upon return, `active == 0` and quiescence is certified.
     pub fn wait(self) -> OperationsDrained<'a> {
         self.gate.drain.wait();
         OperationsDrained { gate: self.gate }
@@ -204,6 +218,14 @@ impl std::fmt::Debug for OwnedOperationGuard {
     }
 }
 
+impl std::fmt::Debug for DetachedOperationGuard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DetachedOperationGuard")
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,11 +267,22 @@ mod tests {
             let owner = crate::published_owner::PublishedOwner::new(OperationGate::new());
             // SAFETY: sealing and waiting retains the owner through the
             // permit's final gate access, including its notification tail.
-            let permit = unsafe { owner.enter_owned() }.unwrap();
+            let permit = unsafe { owner.enter_detached() }.unwrap();
             let worker = std::thread::spawn(move || drop(permit));
             owner.close().wait();
             drop(owner);
             worker.join().unwrap();
         }
+    }
+
+    #[test]
+    fn owned_operation_guard_for_static_gate_drains_cleanly() {
+        static GATE: OperationGate = OperationGate::new();
+        let guard = GATE.enter_owned().unwrap();
+        assert_eq!(GATE.active(), 1);
+        guard.release();
+        let drained = GATE.close().wait();
+        assert!(drained.belongs_to(&GATE));
+        assert!(GATE.enter_owned().is_err());
     }
 }

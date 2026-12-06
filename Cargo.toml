@@ -9,13 +9,19 @@ description = "Sealable admission gates, drain barriers, and ownership primitive
 readme = "README.md"
 keywords = ["concurrency", "shutdown", "drain", "quiescence", "sync"]
 categories = ["concurrency", "rust-patterns"]
-include = ["/src/**", "/examples/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[features]
+default = []
+smallvec = ["dep:smallvec"]
 
 [dependencies]
 crossbeam-utils = "0.8.23"
 parking_lot = "0.13.0"
-smallvec = "1.16"
-triomphe = { version = "0.1.17", default-features = false, features = ["std"] }
+smallvec = { version = "1.16", optional = true }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dev-dependencies]
 static_assertions = "1.1.0"

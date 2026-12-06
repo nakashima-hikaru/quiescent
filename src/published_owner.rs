@@ -45,26 +45,23 @@ impl<T: ?Sized> PublishedOwner<T> {
     /// Dereferencing it requires the usual aliasing and lifetime guarantees;
     /// in particular, callers cannot mutate through it while shared borrows
     /// of the same data remain live.
-    ///
-    /// [PO-3] Exposes the pointer value without moving or consuming owner capability.
     #[inline]
     pub fn as_non_null(&self) -> NonNull<T> {
         self.pointer
     }
 
     /// Returns the retained non-owning pointer in raw form.
-    /// See [Self::as_non_null] for the access requirements.
+    /// See [`Self::as_non_null`] for the access requirements.
     pub fn as_ptr(&self) -> *mut T {
         self.as_non_null().as_ptr()
     }
 
-    /// Recovers ordinary exclusive ownership. Before calling, the publication
-    /// protocol must drain every raw capability that could access this value.
-    /// Rust borrows obtained through Deref already enforce that restriction.
+    /// Recovers ordinary exclusive ownership as a `Box<T>`.
     ///
-    /// [PO-4/PO-6] The protocol model describes this ownership transfer and its
-    /// reader-drain precondition. The production Box recovery and callers are
-    /// not yet mechanically connected to that model.
+    /// Any protocol that published raw pointers obtained from
+    /// [`Self::as_non_null`] or [`Self::as_ptr`] must ensure no code
+    /// dereferences them during or after this call, just as before dropping
+    /// the owner.
     pub fn into_box(self) -> Box<T> {
         let owner = std::mem::ManuallyDrop::new(self);
         // SAFETY: [PO-1] this unique owner consumes the original Box allocation once.

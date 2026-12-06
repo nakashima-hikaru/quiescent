@@ -45,7 +45,7 @@ cargo add quiescent
 Use [`OperationGate`][mod-op-gate] when worker threads handle requests and a coordinator needs to stop admitting new work and wait for all in-flight work to finish before releasing shared state:
 
 ```rust
-use quiescent::operation_gate::OperationGate;
+use quiescent::OperationGate;
 use std::sync::Arc;
 use std::thread;
 
@@ -81,17 +81,14 @@ Entering and leaving the gate are lock-free atomic updates; only the closing thr
 <summary><strong>Hot-swapping shared state</strong> (<code>ReplaceableServiceSlot</code>)</summary>
 
 ```rust
-use quiescent::service_slot::ReplaceableServiceSlot;
-use std::convert::Infallible;
+use quiescent::ReplaceableServiceSlot;
 
 struct Config {
     limit: usize,
 }
 
 let slot = ReplaceableServiceSlot::new();
-// The closure validates the swap before anything is published; an `Err` leaves the current value in place.
-slot.replace_with(Box::new(Config { limit: 10 }), |_, _| Ok::<_, Infallible>(()))
-    .unwrap();
+slot.replace(Config { limit: 10 });
 
 // Readers borrow the current value without touching a shared reference count.
 if let Some(config) = slot.read_if_ready() {
@@ -100,9 +97,7 @@ if let Some(config) = slot.read_if_ready() {
 
 // Publishing a new version waits until all readers of the old one have left,
 // then returns the old value synchronously for deterministic cleanup.
-let retired = slot
-    .replace_with(Box::new(Config { limit: 20 }), |_, _| Ok::<_, Infallible>(()))
-    .unwrap();
+let retired = slot.replace(Config { limit: 20 });
 assert_eq!(retired.map(|old| old.into_inner().limit), Some(10));
 ```
 
@@ -112,7 +107,7 @@ assert_eq!(retired.map(|old| old.into_inner().limit), Some(10));
 <summary><strong>Lazily built services with deterministic teardown</strong> (<code>GenerationServiceSlot</code>)</summary>
 
 ```rust
-use quiescent::service_slot::GenerationServiceSlot;
+use quiescent::GenerationServiceSlot;
 
 struct Pool {
     size: usize,
@@ -123,15 +118,12 @@ let slot = GenerationServiceSlot::<usize, Pool, String>::new();
 slot.arm(4).unwrap(); // configure without building yet
 
 // First reader initializes the service; concurrent readers wait for it.
-let pool = slot
-    .read(|size| Ok(Box::new(Pool { size })), |_| {})
-    .unwrap();
+let pool = slot.read(|size| Ok(Box::new(Pool { size }))).unwrap();
 assert_eq!(pool.size, 4);
 drop(pool);
 
 // Withdraw publication, wait for readers, and take ownership back.
-// `|| ()` runs if nothing was ever built; the second closure shuts down the drained service.
-let (owner, ()) = slot.seal(|| (), |_pool| Ok(())).unwrap().into_parts();
+let owner = slot.seal().unwrap();
 assert_eq!(owner.map(|pool| pool.size), Some(4));
 ```
 
@@ -141,7 +133,7 @@ assert_eq!(owner.map(|pool| pool.size), Some(4));
 <summary><strong>Containing panics at FFI boundaries</strong> (<code>panic::catch_no_unwind</code>)</summary>
 
 ```rust
-use quiescent::panic::catch_no_unwind;
+use quiescent::catch_no_unwind;
 
 extern "C" fn on_host_callback(value: i32) -> i32 {
     // Prevents unwinding into the host — even if the panic payload's Drop panics.
@@ -158,7 +150,7 @@ assert_eq!(on_host_callback(i32::MAX), -1);
 <summary><strong>Bounding concurrent work</strong> (<code>Quota</code>)</summary>
 
 ```rust
-use quiescent::quota::Quota;
+use quiescent::Quota;
 
 let quota = Quota::new(2);
 let first = quota.try_acquire().unwrap();
@@ -177,7 +169,7 @@ assert!(quota.try_acquire().is_ok());
 | :--- | :--- | :--- |
 | `Arc<T>` alone | Freed by whichever thread drops the last clone, at an unpredictable time | Coordinator seals, waits, and destroys the value itself |
 | `RwLock<T>` | Every read contends on a single lock word; writers wait behind readers on each update | Readers enter through per-thread stripes; only the closing/replacing thread waits |
-| `arc-swap`, `crossbeam-epoch` | Old values are reclaimed *eventually* once references or epochs clear | `replace_with` returns the old value synchronously once its readers have drained |
+| `arc-swap`, `crossbeam-epoch` | Old values are reclaimed *eventually* once references or epochs clear | `replace` / `replace_with` returns the old value synchronously once its readers have drained |
 | `OnceLock<T>` / `Mutex<Option<T>>` | Cannot reclaim ownership through a shared reference (such as a `static`), or serializes every read behind a mutex | `GenerationServiceSlot` initializes lazily, serves reads lock-freely after initialization, and reclaims ownership on `seal` |
 | `tokio_util::task::TaskTracker` | Tracks async tasks inside a Tokio runtime | Tracks synchronous threads and foreign callbacks with no runtime required |
 
@@ -185,7 +177,7 @@ assert!(quota.try_acquire().is_ok());
 
 - **Never wait on a gate you are currently inside.** Closing a gate or replacing a slot while the same thread still holds a guard will deadlock.
 - **Accounting bugs abort the process.** Counter overflow or releasing without a matching admission aborts instead of continuing with corrupted state.
-- **Detached / owned permits are `unsafe`.** APIs like `enter_owned` let a guard outlive a borrow; the caller must keep the gate alive until the guard is released.
+- **Detached permits are `unsafe`.** APIs like `enter_detached` / `try_enter_detached` let a guard outlive a borrow; the caller must keep the gate alive until the guard is released.
 - **Blocking, not async.** Call `wait` from a regular OS thread (or `spawn_blocking`), not directly inside an async task.
 
 ## Verification
@@ -199,7 +191,7 @@ Beyond unit tests, `quiescent` checks its concurrency protocols at four layers:
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0][license-apache] or [MIT license][license-mit] at your option.
 
 [docs]: https://docs.rs/quiescent
 [crates]: https://crates.io/crates/quiescent
@@ -209,6 +201,8 @@ Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT l
 [type-generation]: https://docs.rs/quiescent/latest/quiescent/service_slot/struct.GenerationServiceSlot.html
 [mod-quota]: https://docs.rs/quiescent/latest/quiescent/quota/index.html
 [mod-panic]: https://docs.rs/quiescent/latest/quiescent/panic/index.html
-[verus]: verification/verus
-[tcb]: verification/verus/TCB.md
-[typestate]: tools/typestate
+[verus]: https://github.com/nakashima-hikaru/quiescent/tree/main/verification/verus
+[tcb]: https://github.com/nakashima-hikaru/quiescent/blob/main/verification/verus/TCB.md
+[typestate]: https://github.com/nakashima-hikaru/quiescent/tree/main/tools/typestate
+[license-apache]: https://github.com/nakashima-hikaru/quiescent/blob/main/LICENSE-APACHE
+[license-mit]: https://github.com/nakashima-hikaru/quiescent/blob/main/LICENSE-MIT

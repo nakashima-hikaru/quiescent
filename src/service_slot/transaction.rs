@@ -181,7 +181,7 @@ impl<'slot, R> ReplacementTxn<'slot, R> {
     }
     pub(super) fn prepare<E>(
         self,
-        precommit: impl FnOnce(bool, Option<&R>) -> Result<(), E>,
+        precommit: impl FnOnce(Option<&R>) -> Result<(), E>,
     ) -> Result<PreparedReplacement<'slot, R>, E> {
         let lane = &self.transition.slot.lanes[self.transition.target];
         if !lane.readers.is_sealed()
@@ -196,7 +196,7 @@ impl<'slot, R> ReplacementTxn<'slot, R> {
             .previous
             .as_ref()
             .map(|previous| previous.owner.as_ref());
-        precommit(self.transition.previous.is_some(), old)?;
+        precommit(old)?;
         Ok(PreparedReplacement {
             transition: self.transition,
             candidate: self.candidate,
@@ -327,9 +327,21 @@ impl<C, R, E: Clone> GenerationServiceSlot<C, R, E> {
         }
     }
 
-    /// Withdraws publication, drains every non-owning reader, and transfers
-    /// the unique runtime owner to the returned seal token.
-    pub fn seal<S>(
+    /// Withdraws publication, waits for all readers to drain, and returns the
+    /// built service if one existed.
+    pub fn seal(&self) -> Result<Option<Box<R>>, ServiceSlotError<E>> {
+        let (service, ()) = self.seal_with(|| (), |_| Ok(()))?.into_parts();
+        Ok(service)
+    }
+
+    /// Withdraws publication, drains every non-owning reader, runs `shutdown`
+    /// (or `empty` if no service was built), and transfers the unique service
+    /// owner to the returned [`ServiceSeal`].
+    ///
+    /// If `shutdown` returns an error or panics, the drained service is
+    /// quarantined inside the slot and will be leaked rather than dropped when
+    /// the slot is eventually destroyed.
+    pub fn seal_with<S>(
         &self,
         empty: impl FnOnce() -> S,
         shutdown: impl FnOnce(&R) -> Result<S, E>,
@@ -342,19 +354,33 @@ impl<C, R, E: Clone> GenerationServiceSlot<C, R, E> {
 }
 
 impl<R> ReplaceableServiceSlot<R> {
-    /// Replaces the currently active service with `candidate`.
+    /// Replaces the currently active service with `candidate`, waits for all
+    /// readers of the previous service to drain, and returns the retired
+    /// service if one was active.
+    pub fn replace(&self, candidate: R) -> Option<RetiredService<R>> {
+        match self.replace_with(Box::new(candidate), |_| {
+            Ok::<(), std::convert::Infallible>(())
+        }) {
+            Ok(retired) => retired,
+        }
+    }
+
+    /// Replaces the currently active service with `candidate` after running
+    /// `precommit` validation.
     ///
-    /// The `precommit` closure runs before candidate installation into the inactive lane,
-    /// passing `(had_previous, old_service_ref)`. If `precommit` returns an error or panics,
-    /// the inactive lane is completely untouched and the active lane continues uninterrupted.
+    /// The `precommit` closure runs before candidate installation into the
+    /// inactive lane, passing a shared reference to the currently active
+    /// service (if any). If `precommit` returns an error or panics, the
+    /// inactive lane is untouched and the active lane continues uninterrupted.
     ///
-    /// Once `precommit` succeeds, the candidate is installed, the inactive lane reopened,
-    /// and the active lane atomically switches to the new lane.
-    /// The previous lane is sealed, drained, unlinked, and returned as `RetiredService<R>`.
+    /// Once `precommit` succeeds, the candidate is installed, the inactive lane
+    /// is reopened, and the active lane atomically switches to the new lane.
+    /// The previous lane is sealed, drained, unlinked, and returned as
+    /// [`RetiredService`].
     pub fn replace_with<E>(
         &self,
         candidate: Box<R>,
-        precommit: impl FnOnce(bool, Option<&R>) -> Result<(), E>,
+        precommit: impl FnOnce(Option<&R>) -> Result<(), E>,
     ) -> Result<Option<RetiredService<R>>, E> {
         self.replace_with_guard(candidate, precommit)
     }
@@ -370,11 +396,11 @@ impl<R> ReplaceableServiceSlot<R> {
     pub fn replace_with_guard<E, G>(
         &self,
         candidate: Box<R>,
-        precommit: impl FnOnce(bool, Option<&R>) -> Result<G, E>,
+        precommit: impl FnOnce(Option<&R>) -> Result<G, E>,
     ) -> Result<Option<RetiredService<R>>, E> {
         let mut guard = None;
-        let prepared = ReplacementTxn::new(self, candidate).prepare(|had_previous, previous| {
-            guard = Some(precommit(had_previous, previous)?);
+        let prepared = ReplacementTxn::new(self, candidate).prepare(|previous| {
+            guard = Some(precommit(previous)?);
             Ok::<(), E>(())
         })?;
         let retiring = prepared.publish();
@@ -415,8 +441,7 @@ mod tests {
         for replace in [false, true] {
             let slot = ReplaceableServiceSlot::new();
             let external = StdMutex::new(());
-            slot.replace_with(Box::new(1), |_, _| Ok::<_, ()>(()))
-                .unwrap();
+            slot.replace(1);
             std::thread::scope(|scope| {
                 let (pinned_tx, pinned_rx) = mpsc::channel();
                 let slot = &slot;
@@ -447,10 +472,8 @@ mod tests {
                 });
                 pinned_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 let old = if replace {
-                    slot.replace_with_guard(Box::new(2), |_, _| {
-                        Ok::<_, ()>(external.lock().unwrap())
-                    })
-                    .unwrap()
+                    slot.replace_with_guard(Box::new(2), |_| Ok::<_, ()>(external.lock().unwrap()))
+                        .unwrap()
                 } else {
                     slot.close_with_guard(|| external.lock().unwrap())
                 }
@@ -479,15 +502,12 @@ mod tests {
             let mut slot = GenerationServiceSlot::<(), Counted, ()>::new();
             slot.arm(()).unwrap();
             let read = slot
-                .read(
-                    |_| {
-                        Ok(Box::new(Counted {
-                            value: 17,
-                            drops: StdArc::clone(&drops),
-                        }))
-                    },
-                    |_| {},
-                )
+                .read(|_| {
+                    Ok(Box::new(Counted {
+                        value: 17,
+                        drops: StdArc::clone(&drops),
+                    }))
+                })
                 .unwrap();
             let pointer = NonNull::from(&*read).as_ptr();
             let transaction = slot.begin_seal().unwrap().unwrap();
@@ -522,14 +542,10 @@ mod tests {
     fn miri_abandoned_lane_retirement_keeps_the_lane_owner_until_drain() {
         let drops = StdArc::new(AtomicUsize::new(0));
         let slot = ReplaceableServiceSlot::new();
-        slot.replace_with(
-            Box::new(Counted {
-                value: 23,
-                drops: StdArc::clone(&drops),
-            }),
-            |_, _| Ok::<_, ()>(()),
-        )
-        .unwrap();
+        slot.replace(Counted {
+            value: 23,
+            drops: StdArc::clone(&drops),
+        });
         let read = slot.read_if_ready().unwrap();
         let pointer = NonNull::from(&*read).as_ptr();
         let retirement = ClosingTxn::new(&slot).withdraw();
@@ -561,10 +577,10 @@ mod tests {
                     drops: StdArc::clone(&drops),
                 })
             };
-            slot.replace_with(value(1), |_, _| Ok::<_, ()>(())).unwrap();
+            slot.replace_with(value(1), |_| Ok::<_, ()>(())).unwrap();
             let old = slot.read_if_ready().unwrap();
             let retirement = ReplacementTxn::new(&slot, value(2))
-                .prepare(|_, _| Ok::<_, ()>(()))
+                .prepare(|_| Ok::<_, ()>(()))
                 .unwrap()
                 .publish();
             let current = slot.read_if_ready().unwrap();
@@ -620,12 +636,11 @@ mod replacement_tests {
                 drops: StdArc::clone(&drops),
             })
         };
-        slot.replace_with(value(), |_, _| Ok::<_, ()>(())).unwrap();
+        slot.replace_with(value(), |_| Ok::<_, ()>(())).unwrap();
         let reader = slot.read_if_ready().unwrap();
         let original = std::ptr::from_ref(&*reader);
         let prepared = ReplacementTxn::new(&slot, value())
-            .prepare(|had_previous, previous| {
-                assert!(had_previous);
+            .prepare(|previous| {
                 assert!(std::ptr::eq(previous.unwrap(), original));
                 Ok::<_, ()>(())
             })
@@ -661,17 +676,17 @@ mod replacement_tests {
         };
         assert!(
             ReplacementTxn::new(&slot, candidate())
-                .prepare(|_, _| Err(()))
+                .prepare(|_| Err(()))
                 .is_err()
         );
         assert_eq!(drops.load(Ordering::Relaxed), 1);
         let prepared = ReplacementTxn::new(&slot, candidate())
-            .prepare(|_, _| Ok::<_, ()>(()))
+            .prepare(|_| Ok::<_, ()>(()))
             .unwrap();
         drop(prepared);
         assert_eq!(drops.load(Ordering::Relaxed), 2);
         assert!(slot.read_if_ready().is_none());
-        assert!(slot.reset().is_ok());
+        assert!(slot.is_empty());
     }
     #[test]
     fn miri_precommit_panic_releases_candidate_after_transition_lock() {
@@ -685,13 +700,13 @@ mod replacement_tests {
         assert!(
             std::thread::spawn(move || {
                 let _prepared = ReplacementTxn::new(&worker, candidate)
-                    .prepare(|_, _| -> Result<(), ()> { panic!("injected precommit panic") });
+                    .prepare(|_| -> Result<(), ()> { panic!("injected precommit panic") });
             })
             .join()
             .is_err()
         );
         assert_eq!(drops.load(Ordering::Relaxed), 1);
-        assert!(slot.reset().is_ok());
+        assert!(slot.is_empty());
     }
     // Intentional retention is the specified outcome of forget; not a leak-free
     // Miri execution. No forgotten authority is converted back into ownership.
@@ -709,7 +724,7 @@ mod replacement_tests {
             drops: StdArc::clone(&drops),
         });
         let prepared = ReplacementTxn::new(&slot, candidate)
-            .prepare(|_, _| Ok::<_, ()>(()))
+            .prepare(|_| Ok::<_, ()>(()))
             .unwrap();
         std::mem::forget(prepared);
         assert_eq!(drops.load(Ordering::Relaxed), 0);
@@ -720,28 +735,21 @@ mod replacement_tests {
     fn miri_slot_destruction_reclaims_published_owners_after_drain() {
         let drops = StdArc::new(AtomicUsize::new(0));
         let slot = ReplaceableServiceSlot::new();
-        slot.replace_with(
-            Box::new(Probe {
-                slot: Weak::new(),
-                drops: StdArc::clone(&drops),
-            }),
-            |_, _| Ok::<_, ()>(()),
-        )
-        .unwrap();
+        slot.replace(Probe {
+            slot: Weak::new(),
+            drops: StdArc::clone(&drops),
+        });
         drop(slot);
         assert_eq!(drops.load(Ordering::Relaxed), 1);
         let slot = GenerationServiceSlot::<(), Probe, ()>::new();
         slot.arm(()).unwrap();
         drop(
-            slot.read(
-                |_| {
-                    Ok(Box::new(Probe {
-                        slot: Weak::new(),
-                        drops: StdArc::clone(&drops),
-                    }))
-                },
-                |_| {},
-            )
+            slot.read(|_| {
+                Ok(Box::new(Probe {
+                    slot: Weak::new(),
+                    drops: StdArc::clone(&drops),
+                }))
+            })
             .unwrap(),
         );
         drop(slot);

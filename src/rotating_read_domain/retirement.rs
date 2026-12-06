@@ -5,6 +5,7 @@ use std::mem::ManuallyDrop;
 mod storage {
     pub trait Sealed {}
     impl<T> Sealed for Vec<T> {}
+    #[cfg(feature = "smallvec")]
     impl<A: smallvec::Array> Sealed for smallvec::SmallVec<A> {}
 }
 
@@ -48,6 +49,7 @@ impl<T> RetirementStorage for Vec<T> {
     }
 }
 
+#[cfg(feature = "smallvec")]
 impl<A: smallvec::Array> RetirementStorage for smallvec::SmallVec<A> {
     type Item = A::Item;
     fn len(&self) -> usize {

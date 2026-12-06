@@ -5,20 +5,20 @@ use std::mem::ManuallyDrop;
 /// A transfer in progress while a transition lock may still be held. Its field
 /// never runs payload destructors, even if panic or abandonment drops this
 /// wrapper. Only the completed outer operation can make it disposable.
-struct DetachedLocked<'owner, const N: usize, Q: RetirementStorage> {
-    owner: &'owner RotatingRetirementDomain<N, Q>,
+struct DetachedLocked<'owner, Q: RetirementStorage, const N: usize> {
+    owner: &'owner RotatingRetirementDomain<Q, N>,
     records: ManuallyDrop<Q>,
 }
 
-impl<'owner, const N: usize, Q: RetirementStorage> DetachedLocked<'owner, N, Q> {
-    fn detach(owner: &'owner RotatingRetirementDomain<N, Q>, mut queue: MutexGuard<'_, Q>) -> Self {
+impl<'owner, Q: RetirementStorage, const N: usize> DetachedLocked<'owner, Q, N> {
+    fn detach(owner: &'owner RotatingRetirementDomain<Q, N>, mut queue: MutexGuard<'_, Q>) -> Self {
         Self {
             owner,
             records: ManuallyDrop::new(super::queue::take_retired!(&mut *queue)),
         }
     }
 
-    fn after_unlock(self) -> DisposableBatch<'owner, N, Q> {
+    fn after_unlock(self) -> DisposableBatch<'owner, Q, N> {
         DisposableBatch {
             owner: self.owner,
             records: ManuallyDrop::into_inner(self.records),
@@ -29,14 +29,14 @@ impl<'owner, const N: usize, Q: RetirementStorage> DetachedLocked<'owner, N, Q> 
 /// Owners whose readers have drained and whose kernel queue and transition
 /// locks have both been released. This does not certify caller-held locks.
 #[must_use = "the batch retains its payload until consumed or dropped"]
-pub struct DisposableBatch<'owner, const N: usize, Q: RetirementStorage> {
-    owner: &'owner RotatingRetirementDomain<N, Q>,
+pub struct DisposableBatch<'owner, Q: RetirementStorage, const N: usize = DEFAULT_STRIPE_COUNT> {
+    owner: &'owner RotatingRetirementDomain<Q, N>,
     records: Q,
 }
 
-impl<const N: usize, Q: RetirementStorage> DisposableBatch<'_, N, Q> {
+impl<Q: RetirementStorage, const N: usize> DisposableBatch<'_, Q, N> {
     /// Returns whether this batch was issued by `owner`.
-    pub fn belongs_to(&self, owner: &RotatingRetirementDomain<N, Q>) -> bool {
+    pub fn belongs_to(&self, owner: &RotatingRetirementDomain<Q, N>) -> bool {
         std::ptr::eq(self.owner, owner)
     }
     /// Returns the number of drained owners in the batch.
@@ -54,19 +54,27 @@ impl<const N: usize, Q: RetirementStorage> DisposableBatch<'_, N, Q> {
 }
 
 /// Repeatable observation of permanent closure, bound to the issuing queues.
-pub struct ClosedRetirement<'owner, const N: usize, Q: RetirementStorage> {
-    owner: &'owner RotatingRetirementDomain<N, Q>,
+pub struct ClosedRetirement<'owner, Q: RetirementStorage, const N: usize = DEFAULT_STRIPE_COUNT> {
+    owner: &'owner RotatingRetirementDomain<Q, N>,
     _certificate: ClosedDomain<'owner>,
 }
 
-impl<const N: usize, Q: RetirementStorage> ClosedRetirement<'_, N, Q> {
+impl<Q: RetirementStorage, const N: usize> Clone for ClosedRetirement<'_, Q, N> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Q: RetirementStorage, const N: usize> Copy for ClosedRetirement<'_, Q, N> {}
+
+impl<Q: RetirementStorage, const N: usize> ClosedRetirement<'_, Q, N> {
     /// Returns whether this observation was issued by `owner`.
-    pub fn belongs_to(&self, owner: &RotatingRetirementDomain<N, Q>) -> bool {
+    pub fn belongs_to(&self, owner: &RotatingRetirementDomain<Q, N>) -> bool {
         std::ptr::eq(self.owner, owner)
     }
 
     /// Takes every owner still queued in the closed domain.
-    pub fn take_queues(&self) -> [DisposableBatch<'_, N, Q>; 2] {
+    pub fn take_queues(&self) -> [DisposableBatch<'_, Q, N>; 2] {
         // This terminal receiver retains its issuing domain; no caller can
         // pair a certificate with another queue array.
         let first = self.owner.queues[0].lock();
@@ -81,12 +89,12 @@ impl<const N: usize, Q: RetirementStorage> ClosedRetirement<'_, N, Q> {
     }
 }
 
-impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
+impl<Q: RetirementStorage, const N: usize> RotatingRetirementDomain<Q, N> {
     /// Drains and transfers retired work. No caller can obtain a disposable
     /// owner until the entire transition (including pending retirement) ends.
     pub fn quiesce(
         &self,
-    ) -> Result<(Option<DisposableBatch<'_, N, Q>>, DisposableBatch<'_, N, Q>), DomainClosed> {
+    ) -> Result<(Option<DisposableBatch<'_, Q, N>>, DisposableBatch<'_, Q, N>), DomainClosed> {
         let (pending, current) = self.domain.quiesce_with_publication_barrier(
             |generation| self.queues[generation.index()].lock(),
             |certificate| {
@@ -108,7 +116,7 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
     /// Returns `None` if a reader is active or a lock is busy,
     /// `Some(Ok(batch))` with the owners retired from the drained generation,
     /// or `Some(Err(DomainClosed))` if the domain is closed.
-    pub fn try_quiesce_if_idle(&self) -> Option<Result<DisposableBatch<'_, N, Q>, DomainClosed>> {
+    pub fn try_quiesce_if_idle(&self) -> Option<Result<DisposableBatch<'_, Q, N>, DomainClosed>> {
         let batch = self.domain.try_quiesce_if_idle_with_publication_barrier(
             |generation| self.queues[generation.index()].try_lock(),
             |certificate| {
@@ -131,7 +139,7 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
     /// active or a lock is busy, `Some(Ok(batch))` with the owners retired from
     /// the drained generation, or `Some(Err(DomainClosed))` if the domain is
     /// closed.
-    pub fn poll_quiesce(&self) -> Option<Result<DisposableBatch<'_, N, Q>, DomainClosed>> {
+    pub fn poll_quiesce(&self) -> Option<Result<DisposableBatch<'_, Q, N>, DomainClosed>> {
         let batch = self.domain.poll_quiesce_with_publication_barrier(
             |generation| self.queues[generation.index()].try_lock(),
             |certificate| {
@@ -147,7 +155,7 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
     }
 
     /// Permanently closes the domain and waits for every reader to leave.
-    pub fn seal_and_wait(&self) -> ClosedRetirement<'_, N, Q> {
+    pub fn seal_and_wait(&self) -> ClosedRetirement<'_, Q, N> {
         ClosedRetirement {
             owner: self,
             _certificate: self.domain.seal_and_wait(),
@@ -155,7 +163,7 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
     }
 }
 
-impl<const N: usize, Q: RetirementStorage> Drop for RotatingRetirementDomain<N, Q> {
+impl<Q: RetirementStorage, const N: usize> Drop for RotatingRetirementDomain<Q, N> {
     fn drop(&mut self) {
         // The detached-permit owner contract must end before exclusive owner
         // destruction starts. Both guards end before queue field destructors.
@@ -163,7 +171,7 @@ impl<const N: usize, Q: RetirementStorage> Drop for RotatingRetirementDomain<N, 
     }
 }
 
-impl<const N: usize, Q: RetirementStorage> std::fmt::Debug for DisposableBatch<'_, N, Q> {
+impl<Q: RetirementStorage, const N: usize> std::fmt::Debug for DisposableBatch<'_, Q, N> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("DisposableBatch")
@@ -172,7 +180,7 @@ impl<const N: usize, Q: RetirementStorage> std::fmt::Debug for DisposableBatch<'
     }
 }
 
-impl<const N: usize, Q: RetirementStorage> std::fmt::Debug for ClosedRetirement<'_, N, Q> {
+impl<Q: RetirementStorage, const N: usize> std::fmt::Debug for ClosedRetirement<'_, Q, N> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ClosedRetirement")
@@ -187,7 +195,7 @@ mod tests {
 
     #[test]
     fn idle_retirement_keeps_the_same_drained_queue_pending_when_busy() {
-        let domain = RotatingRetirementDomain::<2, Vec<usize>>::new();
+        let domain = RotatingRetirementDomain::<Vec<usize>, 2>::new();
         let original_generation = domain.domain.current_generation();
         let reader = domain.domain.enter(0).unwrap();
         assert!(domain.poll_quiesce().is_none());
@@ -250,7 +258,7 @@ mod tests {
     #[test]
     fn miri_registration_panic_retains_all_registered_owners() {
         let drops = Arc::new(AtomicUsize::new(0));
-        let domain = RotatingRetirementDomain::<2, Vec<Probe>>::new();
+        let domain = RotatingRetirementDomain::<Vec<Probe>, 2>::new();
         let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             domain.register_retired(|_, mut registration| {
                 registration.append(Probe(Arc::clone(&drops)));
@@ -270,7 +278,7 @@ mod tests {
     )]
     fn miri_abandoned_locked_transfer_does_not_destroy_payload() {
         let drops = Arc::new(AtomicUsize::new(0));
-        let owner = RotatingRetirementDomain::<1, Vec<Probe>>::new();
+        let owner = RotatingRetirementDomain::<Vec<Probe>, 1>::new();
         let queue = Mutex::new(vec![Probe(Arc::clone(&drops))]);
         let batch = DetachedLocked::detach(&owner, queue.lock());
         // SAFETY: preserve the suppressed-drop storage only for later cleanup.
@@ -290,7 +298,7 @@ mod tests {
     )]
     fn miri_forgotten_locked_transfer_does_not_destroy_payload() {
         let drops = Arc::new(AtomicUsize::new(0));
-        let owner = RotatingRetirementDomain::<1, Vec<Probe>>::new();
+        let owner = RotatingRetirementDomain::<Vec<Probe>, 1>::new();
         let queue = Mutex::new(vec![Probe(Arc::clone(&drops))]);
         let batch = DetachedLocked::detach(&owner, queue.lock());
         // SAFETY: the forgotten wrapper cannot access or destroy these owners;
@@ -306,7 +314,7 @@ mod tests {
     fn miri_disposable_payload_can_reenter_queue_and_transition() {
         use std::sync::Weak;
         struct Reenter {
-            owner: Weak<RotatingRetirementDomain<1, Vec<Reenter>>>,
+            owner: Weak<RotatingRetirementDomain<Vec<Reenter>, 1>>,
             drops: Arc<AtomicUsize>,
         }
         impl Drop for Reenter {
@@ -317,7 +325,7 @@ mod tests {
                 self.drops.fetch_add(1, Ordering::Relaxed);
             }
         }
-        let owner = Arc::new(RotatingRetirementDomain::<1, Vec<Reenter>>::new());
+        let owner = Arc::new(RotatingRetirementDomain::<Vec<Reenter>, 1>::new());
         let drops = Arc::new(AtomicUsize::new(0));
         owner.register_retired(|_, mut registration| {
             registration.append(Reenter {
@@ -329,9 +337,10 @@ mod tests {
         assert_eq!(drops.load(Ordering::Relaxed), 1);
     }
 
+    #[cfg(feature = "smallvec")]
     #[test]
     fn miri_small_retirement_batches_keep_inline_storage() {
-        let domain = RotatingRetirementDomain::<1, smallvec::SmallVec<[usize; 4]>>::new();
+        let domain = RotatingRetirementDomain::<smallvec::SmallVec<[usize; 4]>, 1>::new();
         domain.register_retired(|_, mut registration| {
             registration.append_batch(smallvec::smallvec![1, 2, 3])
         });
@@ -345,7 +354,7 @@ mod tests {
     #[test]
     fn miri_retirement_owner_drop_destroys_queued_payload_after_terminal_drain() {
         let drops = Arc::new(AtomicUsize::new(0));
-        let owner = RotatingRetirementDomain::<2, Vec<Probe>>::new();
+        let owner = RotatingRetirementDomain::<Vec<Probe>, 2>::new();
         let reader = owner.enter(0).unwrap();
         owner
             .register_retired(|_, mut registration| registration.append(Probe(Arc::clone(&drops))));
