@@ -66,6 +66,28 @@ jobs:
             - name: Build the registry archive
               run: just package-check
 
+    public-api:
+        name: Public API snapshot
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Install development tools
+              uses: taiki-e/install-action@c0490f106137e0aeeac1aa8d0309826fda08c18d
+              with:
+                  tool: just@1.58.0,cargo-public-api@0.52.0
+                  fallback: cargo-install
+
+            - name: Install rustdoc JSON toolchain
+              run: rustup toolchain install nightly-2026-09-28 --profile minimal
+
+            - name: Compare with the reviewed snapshot
+              run: just public-api
+
     test:
         name: Test (${{ matrix.name }})
         runs-on: ${{ matrix.os }}

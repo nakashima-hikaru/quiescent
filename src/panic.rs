@@ -55,3 +55,11 @@ pub fn contain_panic<T>(result: std::thread::Result<T>) -> Result<T, CaughtPanic
 pub fn catch_no_unwind<T>(operation: impl FnOnce() -> T + UnwindSafe) -> Result<T, CaughtPanic> {
     contain_panic(std::panic::catch_unwind(operation))
 }
+
+impl std::fmt::Display for CaughtPanic {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a panic was caught and contained")
+    }
+}
+
+impl std::error::Error for CaughtPanic {}

@@ -21,17 +21,25 @@ use transaction::{PublishedServiceOwner, QuarantinedServiceOwner};
 use triomphe::Arc;
 
 /// Number of reader stripes for the generation service slot.
-pub const SERVICE_READER_STRIPES: usize = DEFAULT_STRIPE_COUNT;
+pub(crate) const SERVICE_READER_STRIPES: usize = DEFAULT_STRIPE_COUNT;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+/// A failure of a service initialization or shutdown callback.
 pub enum ServiceFault<E> {
+    /// The callback returned an error.
     Error(E),
+    /// The callback panicked. The panic was contained and its payload discarded.
     Panicked,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+/// Returned when a [`GenerationServiceSlot`] operation cannot proceed.
 pub enum ServiceSlotError<E> {
+    /// The slot is not armed, or is being sealed.
     Closed,
+    /// An earlier initialization or shutdown callback failed.
     Fault(ServiceFault<E>),
 }
 
@@ -109,16 +117,25 @@ impl<R> Deref for GenerationServiceRead<'_, R> {
 }
 
 /// Ownership transferred out of a successfully sealed service slot.
+#[derive(Debug)]
 pub enum ServiceSeal<R, S> {
+    /// No service was built before the slot was sealed.
     Empty(S),
-    Present { runtime: Box<R>, sealed: S },
+    /// A service was built; it is returned after its readers drained.
+    Present {
+        /// The drained service.
+        service: Box<R>,
+        /// The result of the shutdown callback.
+        sealed: S,
+    },
 }
 
 impl<R, S> ServiceSeal<R, S> {
+    /// Splits the seal into the service, if one was built, and the callback result.
     pub fn into_parts(self) -> (Option<Box<R>>, S) {
         match self {
             Self::Empty(sealed) => (None, sealed),
-            Self::Present { runtime, sealed } => (Some(runtime), sealed),
+            Self::Present { service, sealed } => (Some(service), sealed),
         }
     }
 }
@@ -139,6 +156,7 @@ pub struct GenerationServiceSlot<C, R, E> {
 }
 
 impl<C, R, E> GenerationServiceSlot<C, R, E> {
+    /// Creates a closed slot. Call [`arm`](Self::arm) to configure it.
     pub const fn new() -> Self {
         Self {
             published: AtomicPtr::new(std::ptr::null_mut()),
@@ -151,6 +169,10 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
         }
     }
 
+    /// Stores the configuration used to build the service on first read.
+    ///
+    /// Fails with [`ServiceSlotError::Closed`] unless the slot is closed and has
+    /// no readers.
     pub fn arm(&self, config: C) -> Result<(), ServiceSlotError<E>> {
         let mut state = self.state.lock();
         if !matches!(*state, GenerationServiceState::Closed)
@@ -165,6 +187,8 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
         Ok(())
     }
 
+    /// Discards the stored configuration, or a recorded initialization fault,
+    /// before the service is built.
     pub fn disarm(&self) -> Result<(), ServiceSlotError<E>> {
         let mut state = self.state.lock();
         match &*state {
@@ -181,7 +205,9 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
         }
     }
 
-    pub fn is_none(&self) -> bool {
+    /// Returns whether no service is published and none can be built without
+    /// arming the slot again.
+    pub fn is_empty(&self) -> bool {
         self.published.load(Ordering::Acquire).is_null()
             && matches!(
                 *self.state.lock(),
@@ -189,6 +215,8 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
             )
     }
 
+    /// Returns a read of the published service, or `None` if it is not built
+    /// or the slot is sealing. Never initializes or waits.
     pub fn read_if_ready(&self) -> Option<GenerationServiceRead<'_, R>> {
         let permit = self.readers.try_enter_current().ok()?;
         let pointer = NonNull::new(self.published.load(Ordering::Acquire));
@@ -201,6 +229,7 @@ impl<C, R, E> GenerationServiceSlot<C, R, E> {
         }
     }
 
+    /// Calls `callback` with the published service, if any, without initializing it.
     pub fn with_published(&self, callback: impl FnOnce(Option<&R>)) {
         let published = self.read_if_ready();
         callback(published.as_deref());
@@ -214,6 +243,11 @@ impl<C, R, E> Default for GenerationServiceSlot<C, R, E> {
 }
 
 impl<C, R, E: Clone> GenerationServiceSlot<C, R, E> {
+    /// Returns a read of the service, building it with `initialize` on first use.
+    ///
+    /// One caller runs `initialize`; concurrent callers wait for it.
+    /// `on_initialized` runs once after a successful build, before the service is
+    /// published. Fails if the slot is closed or initialization fails or panics.
     pub fn read(
         &self,
         initialize: impl FnOnce(C) -> Result<Box<R>, E>,
@@ -227,7 +261,7 @@ impl<C, R, E: Clone> GenerationServiceSlot<C, R, E> {
 }
 
 /// Sentinel value for `ReplaceableServiceSlot::active` indicating no lane is active.
-pub const NO_ACTIVE_LANE: u8 = 2;
+pub(crate) const NO_ACTIVE_LANE: u8 = 2;
 
 /// A non-owning read capability over a replaceable service.
 pub struct ReplaceableServiceRead<'slot, R> {
@@ -257,6 +291,7 @@ impl<R> RetiredService<R> {
         Self { runtime }
     }
 
+    /// Returns the retired service.
     pub fn into_inner(self) -> Box<R> {
         self.runtime
     }
@@ -314,6 +349,7 @@ pub struct ReplaceableServiceSlot<R> {
 pub struct ResetError;
 
 impl<R> ReplaceableServiceSlot<R> {
+    /// Creates an empty slot.
     pub const fn new() -> Self {
         Self {
             lanes: [ReplaceableLane::new(), ReplaceableLane::new()],
@@ -323,10 +359,12 @@ impl<R> ReplaceableServiceSlot<R> {
         }
     }
 
+    /// Returns whether a service is currently published.
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Acquire) < 2
     }
 
+    /// Returns a read of the current service, or `None` if none is published.
     pub fn read_if_ready(&self) -> Option<ReplaceableServiceRead<'_, R>> {
         loop {
             let index = self.active.load(Ordering::Acquire);
@@ -357,6 +395,7 @@ impl<R> ReplaceableServiceSlot<R> {
         }
     }
 
+    /// Calls `callback` with the current service, if any.
     pub fn with_published(&self, callback: impl FnOnce(Option<&R>)) {
         let published = self.read_if_ready();
         callback(published.as_deref());
@@ -384,6 +423,102 @@ impl<R> ReplaceableServiceSlot<R> {
 impl<R> Default for ReplaceableServiceSlot<R> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl std::fmt::Display for ResetError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("replaceable service slot failed its reset invariant check")
+    }
+}
+
+impl std::error::Error for ResetError {}
+
+impl<E: std::fmt::Display> std::fmt::Display for ServiceFault<E> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Error(error) => write!(formatter, "service lifecycle callback failed: {error}"),
+            Self::Panicked => formatter.write_str("service lifecycle callback panicked"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for ServiceFault<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Error(error) => Some(error),
+            Self::Panicked => None,
+        }
+    }
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for ServiceSlotError<E> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Closed => formatter.write_str("service slot is closed"),
+            Self::Fault(fault) => std::fmt::Display::fmt(fault, formatter),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for ServiceSlotError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Closed => None,
+            Self::Fault(fault) => fault.source(),
+        }
+    }
+}
+
+impl<R: std::fmt::Debug> std::fmt::Debug for GenerationServiceRead<'_, R> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("GenerationServiceRead")
+            .field(&**self)
+            .finish()
+    }
+}
+
+impl<R: std::fmt::Debug> std::fmt::Debug for DetachedGenerationServiceRead<R> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("DetachedGenerationServiceRead")
+            .field(&**self)
+            .finish()
+    }
+}
+
+impl<R: std::fmt::Debug> std::fmt::Debug for ReplaceableServiceRead<'_, R> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("ReplaceableServiceRead")
+            .field(&**self)
+            .finish()
+    }
+}
+
+impl<C, R, E> std::fmt::Debug for GenerationServiceSlot<C, R, E> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GenerationServiceSlot")
+            .field(
+                "published",
+                &!self.published.load(Ordering::Acquire).is_null(),
+            )
+            .field("readers", &self.readers.active())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R> std::fmt::Debug for ReplaceableServiceSlot<R> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ReplaceableServiceSlot")
+            .field(
+                "published",
+                &(self.active.load(Ordering::Acquire) != NO_ACTIVE_LANE),
+            )
+            .finish_non_exhaustive()
     }
 }
 
@@ -493,7 +628,7 @@ mod tests {
                     slot.state.try_lock().is_some(),
                     "config Drop ran under the state lock"
                 );
-                assert!(slot.is_none());
+                assert!(slot.is_empty());
                 drops.fetch_add(1, Ordering::Relaxed);
             })))
             .unwrap();
@@ -506,7 +641,7 @@ mod tests {
                             slot.state.try_lock().is_some(),
                             "empty callback ran under the state lock"
                         );
-                        assert!(slot.is_none());
+                        assert!(slot.is_empty());
                     },
                     |_| Ok(()),
                 )
@@ -518,7 +653,7 @@ mod tests {
                         slot.state.try_lock().is_some(),
                         "closed callback ran under the state lock"
                     );
-                    assert!(slot.is_none());
+                    assert!(slot.is_empty());
                 },
                 |_| Ok(()),
             )
@@ -545,7 +680,7 @@ mod tests {
                     slot.state.try_lock().is_some(),
                     "error Clone ran under the state lock"
                 );
-                let _ = slot.is_none();
+                let _ = slot.is_empty();
                 self.clones.fetch_add(1, Ordering::Relaxed);
                 Self {
                     slot: Weak::clone(&self.slot),
@@ -650,7 +785,7 @@ mod tests {
         drop(read);
         let sealed = slot.seal(|| (), |_| Ok(())).expect("service slot seals");
         assert!(matches!(sealed, ServiceSeal::Present { .. }));
-        assert!(slot.is_none());
+        assert!(slot.is_empty());
     }
 
     #[test]

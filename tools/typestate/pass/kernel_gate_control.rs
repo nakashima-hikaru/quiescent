@@ -13,7 +13,7 @@ fn valid(single: &DrainGate, striped: &StripedDrainGate<2>) {
     single.try_enter().unwrap().release();
     striped.try_enter(1).unwrap().release();
     let terminal = crate::operation_gate::OperationGate::new();
-    let drained = terminal.close_and_wait_begin().wait();
+    let drained = terminal.close().wait();
     let repeated = drained;
     assert!(repeated.belongs_to(&terminal));
 }

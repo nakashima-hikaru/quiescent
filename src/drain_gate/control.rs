@@ -43,6 +43,7 @@ impl<'a> GateControl<'a, GateUnknown> {
 }
 
 impl<'a, Phase> GateControl<'a, Phase> {
+    /// Seals the gate so that it refuses new permits. Existing permits are unaffected.
     pub fn seal(self) -> GateControl<'a, GateSealed> {
         self.gate.seal();
         GateControl {
@@ -75,6 +76,8 @@ impl<'a> GateControl<'a, GateUnknown> {
         })
     }
 
+    /// Returns a drained capability without waiting if the gate is sealed and
+    /// no permit is outstanding; otherwise returns the control unchanged.
     pub fn try_drained(self) -> Result<GateControl<'a, GateDrained>, Self> {
         if !self.gate.is_sealed() {
             return Err(self);
@@ -94,6 +97,7 @@ impl<'a> GateControl<'a, GateUnknown> {
 }
 
 impl<'a> GateControl<'a, GateSealed> {
+    /// Waits until every permit admitted before the seal has been released.
     pub fn wait(self) -> GateControl<'a, GateDrained> {
         self.gate.wait_until_idle(&self.claim);
         GateControl {
@@ -105,6 +109,7 @@ impl<'a> GateControl<'a, GateSealed> {
 }
 
 impl<'a> GateControl<'a, GateDrained> {
+    /// Reopens the drained gate so that it admits permits again.
     pub fn reopen(self) -> GateControl<'a, GateOpen> {
         self.gate
             .reopen()
@@ -118,6 +123,9 @@ impl<'a> GateControl<'a, GateDrained> {
 }
 
 #[must_use = "retain exclusive management until the transition is complete"]
+/// Exclusive management of a [`StripedDrainGate`], tracking the gate phase in its type.
+///
+/// The striped counterpart of [`GateControl`].
 pub struct StripedGateControl<'a, Phase, const N: usize> {
     gate: &'a StripedDrainGate<N>,
     claim: MutexGuard<'a, ()>,
@@ -142,6 +150,7 @@ impl<'a, const N: usize> StripedGateControl<'a, GateUnknown, N> {
 }
 
 impl<'a, Phase, const N: usize> StripedGateControl<'a, Phase, N> {
+    /// Seals every stripe so that the gate refuses new permits. Existing permits are unaffected.
     pub fn seal(self) -> StripedGateControl<'a, GateSealed, N> {
         self.gate.seal();
         StripedGateControl {
@@ -168,6 +177,7 @@ impl<'a, const N: usize> StripedGateControl<'a, GateUnknown, N> {
         (self, idle)
     }
 
+    /// Waits for the drain if the gate is sealed; otherwise returns the control unchanged.
     pub fn wait_if_sealed(self) -> Result<StripedGateControl<'a, GateDrained, N>, Self> {
         if !self.gate.is_sealed() {
             return Err(self);
@@ -180,6 +190,8 @@ impl<'a, const N: usize> StripedGateControl<'a, GateUnknown, N> {
         })
     }
 
+    /// Returns a drained capability without waiting if the gate is sealed and
+    /// no permit is outstanding; otherwise returns the control unchanged.
     pub fn try_drained(self) -> Result<StripedGateControl<'a, GateDrained, N>, Self> {
         if !self.gate.is_sealed() || !self.gate.try_wait_until_idle() {
             return Err(self);
@@ -230,6 +242,7 @@ impl<'a, const N: usize> StripedGateControl<'a, GateUnknown, N> {
 }
 
 impl<'a, const N: usize> StripedGateControl<'a, GateSealed, N> {
+    /// Waits until every permit admitted before the seal has been released.
     pub fn wait(self) -> StripedGateControl<'a, GateDrained, N> {
         self.gate.wait_until_idle(&self.claim);
         StripedGateControl {
@@ -239,6 +252,8 @@ impl<'a, const N: usize> StripedGateControl<'a, GateSealed, N> {
         }
     }
 
+    /// Returns a drained capability if no permit is outstanding; otherwise
+    /// returns the control unchanged without waiting.
     pub fn try_wait(self) -> Result<StripedGateControl<'a, GateDrained, N>, Self> {
         if !self.gate.try_wait_until_idle() {
             return Err(self);
@@ -252,6 +267,7 @@ impl<'a, const N: usize> StripedGateControl<'a, GateSealed, N> {
 }
 
 impl<'a, const N: usize> StripedGateControl<'a, GateDrained, N> {
+    /// Reopens the drained gate so that it admits permits again.
     pub fn reopen(self) -> StripedGateControl<'a, GateOpen, N> {
         self.gate
             .reopen()
@@ -296,6 +312,7 @@ impl DetachedDrainPermit {
         })
     }
     #[inline]
+    /// Releases the permit. Equivalent to dropping it.
     pub fn release(self) {
         drop(self);
     }
@@ -316,6 +333,10 @@ unsafe impl Send for DetachedDrainPermit {}
 unsafe impl Sync for DetachedDrainPermit {}
 
 #[derive(Debug)]
+/// Lifetime-erased permit for an explicitly owner-managed striped gate.
+///
+/// The striped counterpart of [`DetachedDrainPermit`]; it can only be
+/// constructed through an unsafe lifetime contract.
 pub struct DetachedStripedDrainPermit<const N: usize> {
     gate: NonNull<StripedDrainGate<N>>,
     stripe: usize,
@@ -338,6 +359,7 @@ impl<const N: usize> DetachedStripedDrainPermit<N> {
         })
     }
     #[inline]
+    /// Releases the permit. Equivalent to dropping it.
     pub fn release(self) {
         drop(self);
     }
@@ -356,3 +378,23 @@ impl<const N: usize> Drop for DetachedStripedDrainPermit<N> {
 unsafe impl<const N: usize> Send for DetachedStripedDrainPermit<N> {}
 // SAFETY: shared references cannot consume the permit or release its count.
 unsafe impl<const N: usize> Sync for DetachedStripedDrainPermit<N> {}
+
+impl<Phase> std::fmt::Debug for GateControl<'_, Phase> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GateControl")
+            .field("phase", &std::any::type_name::<Phase>())
+            .field("gate", self.gate)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<Phase, const N: usize> std::fmt::Debug for StripedGateControl<'_, Phase, N> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StripedGateControl")
+            .field("phase", &std::any::type_name::<Phase>())
+            .field("gate", self.gate)
+            .finish_non_exhaustive()
+    }
+}

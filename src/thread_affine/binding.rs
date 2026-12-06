@@ -2,12 +2,21 @@
 //! these claims; one live claim pins the binding's occupancy protocol.
 use super::*;
 
+#[derive(Debug)]
+/// Typestate: no value is installed.
 pub struct BindingEmpty;
+#[derive(Debug)]
+/// Typestate: a value is installed.
 pub struct BindingOccupied;
+#[derive(Debug)]
+/// Typestate: the binding has been released.
 pub struct BindingReleased;
 
+/// The current occupancy of a claimed binding.
 pub enum BindingState<'slot, T: 'static> {
+    /// No value is installed.
     Empty(BindingTxn<'slot, T, BindingEmpty>),
+    /// A value is installed.
     Occupied(BindingTxn<'slot, T, BindingOccupied>),
 }
 
@@ -69,7 +78,7 @@ impl<T: 'static> BindingClaim<'_, T> {
                 Err(value) => {
                     #[allow(
                         clippy::mem_forget,
-                        reason = "type mismatch on dynamic downcast; avoid invoking add-in Drop if type is unexpected"
+                        reason = "type mismatch on dynamic downcast; avoid invoking payload Drop if type is unexpected"
                     )]
                     std::mem::forget(value);
                     Err(ThreadAffineError::TypeMismatch)
@@ -120,8 +129,11 @@ impl<T: 'static, State> std::fmt::Debug for BindingTxn<'_, T, State> {
     }
 }
 
+/// Returned when a binding transition is refused; gives the transaction back.
 pub struct BindingTransitionError<'slot, T: 'static, State> {
+    /// The transaction, unchanged.
     pub transaction: BindingTxn<'slot, T, State>,
+    /// Why the transition was refused.
     pub reason: ThreadAffineError,
 }
 
@@ -134,9 +146,13 @@ impl<T: 'static, State> std::fmt::Debug for BindingTransitionError<'_, T, State>
 }
 
 #[derive(Debug)]
+/// Returned when a value cannot be installed; gives back the transaction and value.
 pub struct BindingInstallError<'slot, T: 'static> {
+    /// The transaction, still empty.
     pub transaction: BindingTxn<'slot, T, BindingEmpty>,
+    /// The value that was not installed.
     pub value: T,
+    /// Why installation failed.
     pub reason: ThreadAffineError,
 }
 
@@ -155,6 +171,7 @@ impl<'slot, T: 'static, State> BindingTxn<'slot, T, State> {
 }
 
 impl<'slot, T: 'static> BindingTxn<'slot, T, BindingEmpty> {
+    /// Installs `value` for this binding on the current thread.
     pub fn install(
         self,
         value: T,
@@ -192,6 +209,7 @@ impl<'slot, T: 'static> BindingTxn<'slot, T, BindingEmpty> {
 }
 
 impl<'slot, T: 'static> BindingTxn<'slot, T, BindingOccupied> {
+    /// Removes and returns the installed value.
     pub fn take(
         self,
     ) -> Result<
@@ -260,6 +278,34 @@ impl<T: 'static> ThreadAffineSlot<T> {
                 _state: PhantomData,
             })
         })
+    }
+}
+
+impl<T: 'static> std::fmt::Display for BindingInstallError<'_, T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "failed to install thread-affine value: {}",
+            self.reason
+        )
+    }
+}
+
+impl<T: std::fmt::Debug + 'static> std::error::Error for BindingInstallError<'_, T> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.reason)
+    }
+}
+
+impl<T: 'static> std::fmt::Debug for BindingState<'_, T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty(transaction) => formatter.debug_tuple("Empty").field(transaction).finish(),
+            Self::Occupied(transaction) => formatter
+                .debug_tuple("Occupied")
+                .field(transaction)
+                .finish(),
+        }
     }
 }
 

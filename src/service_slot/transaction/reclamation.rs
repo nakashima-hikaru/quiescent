@@ -108,7 +108,7 @@ impl<C, R, E: Clone> QuiescedTxn<'_, C, R, E> {
                 let Sealing { runtime, .. } = self.recovery.complete();
                 // Only this consuming, quiesced state may recover the Box.
                 Ok(ServiceSeal::Present {
-                    runtime: ManuallyDrop::into_inner(runtime.0).into_box(),
+                    service: ManuallyDrop::into_inner(runtime.0).into_box(),
                     sealed,
                 })
             }

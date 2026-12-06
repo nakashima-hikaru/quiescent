@@ -112,9 +112,7 @@ fn miri_shutdown_error_clone_panic_quarantines_original_allocation() {
     // The public protocol retains this allocation permanently. The test has
     // joined the only other thread and ended every reader, so exclusive access
     // can inspect and dispose the retained owner without leaking test memory.
-    let mut slot = Arc::try_unwrap(slot)
-        .ok()
-        .expect("all worker references have been released");
+    let mut slot = Arc::try_unwrap(slot).expect("all worker references have been released");
     let GenerationServiceState::TeardownFaulted { fault, runtime } =
         std::mem::replace(slot.state.get_mut(), GenerationServiceState::Closed)
     else {

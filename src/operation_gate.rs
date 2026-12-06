@@ -8,8 +8,14 @@
 use crate::drain_gate::{DetachedDrainPermit, DrainPermit, TerminalDrainGate};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Returned when an operation tries to enter a gate that is closing.
 pub struct GateClosed;
 
+/// A one-way admission gate for shutting down work exactly once.
+///
+/// Operations enter through [`OperationGate::enter`] while the gate is open.
+/// [`OperationGate::close`] refuses new operations, and the
+/// returned guard waits for admitted ones to finish. The gate never reopens.
 pub struct OperationGate {
     drain: TerminalDrainGate,
 }
@@ -21,6 +27,7 @@ impl Default for OperationGate {
 }
 
 impl OperationGate {
+    /// Creates an open gate.
     pub const fn new() -> Self {
         Self {
             drain: TerminalDrainGate::new(),
@@ -28,11 +35,15 @@ impl OperationGate {
     }
 
     #[inline]
+    /// Returns whether closing has begun and new operations are refused.
     pub fn is_closing(&self) -> bool {
         self.drain.is_sealed()
     }
 
     #[inline]
+    /// Returns the number of operations currently inside the gate.
+    ///
+    /// The value is a snapshot and may be stale by the time it is observed.
     pub fn active(&self) -> usize {
         self.drain.active()
     }
@@ -72,19 +83,25 @@ impl OperationGate {
         Ok(OwnedOperationGuard { _permit: permit })
     }
 
-    /// Seals the gate and prepares to wait for all active operations to quiesce.
+    /// Refuses new operations and returns a guard whose
+    /// [`wait`](TerminationWaitGuard::wait) blocks until admitted ones finish.
     ///
     /// Formal theorem [OG-1], [OG-2]: Marks gate closed and initiates drain barrier.
-    pub fn close_and_wait_begin(&self) -> TerminationWaitGuard<'_> {
+    pub fn close(&self) -> TerminationWaitGuard<'_> {
         self.begin_close();
         TerminationWaitGuard { gate: self }
     }
 }
 
+/// An admitted operation. The gate cannot finish draining until it is dropped.
 pub struct OperationGuard<'a> {
     _permit: DrainPermit<'a>,
 }
 
+/// An admitted operation that does not borrow its gate.
+///
+/// Created by the unsafe [`OperationGate::enter_owned`], whose caller keeps
+/// the gate alive until this guard is released.
 pub struct OwnedOperationGuard {
     _permit: DetachedDrainPermit,
 }
@@ -98,12 +115,15 @@ impl OwnedOperationGuard {
 }
 
 impl OperationGuard<'_> {
+    /// Leaves the gate. Equivalent to dropping the guard.
     pub fn release(self) {
         drop(self);
     }
 }
 
 #[must_use = "call wait to observe terminal operation drain"]
+/// Returned by [`OperationGate::close`]; call
+/// [`wait`](Self::wait) to block until admitted operations have finished.
 pub struct TerminationWaitGuard<'a> {
     gate: &'a OperationGate,
 }
@@ -126,8 +146,61 @@ pub struct OperationsDrained<'a> {
 }
 
 impl OperationsDrained<'_> {
+    /// Returns whether this observation was issued by `gate`.
     pub fn belongs_to(&self, gate: &OperationGate) -> bool {
         std::ptr::eq(self.gate, gate)
+    }
+}
+
+impl std::fmt::Display for GateClosed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("operation gate is closed")
+    }
+}
+
+impl std::error::Error for GateClosed {}
+
+impl std::fmt::Debug for OperationGate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OperationGate")
+            .field("closing", &self.is_closing())
+            .field("active", &self.active())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for TerminationWaitGuard<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TerminationWaitGuard")
+            .field("gate", self.gate)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for OperationsDrained<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OperationsDrained")
+            .field("gate", self.gate)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for OperationGuard<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OperationGuard")
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for OwnedOperationGuard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OwnedOperationGuard")
+            .finish_non_exhaustive()
     }
 }
 
@@ -139,7 +212,7 @@ mod tests {
     fn explicit_permit_release_is_drained_by_the_close_wait() {
         let gate = OperationGate::new();
         let permit = gate.enter().unwrap();
-        let wait = gate.close_and_wait_begin();
+        let wait = gate.close();
         assert!(gate.enter().is_err());
         permit.release();
         wait.wait();
@@ -149,8 +222,8 @@ mod tests {
     fn miri_terminal_drain_observation_is_repeatable_and_bound_to_its_gate() {
         let gate = OperationGate::new();
         let other = OperationGate::new();
-        let drained = gate.close_and_wait_begin().wait();
-        let repeated = gate.close_and_wait_begin().wait();
+        let drained = gate.close().wait();
+        let repeated = gate.close().wait();
         assert!(drained.belongs_to(&gate));
         assert!(repeated.belongs_to(&gate));
         assert!(!drained.belongs_to(&other));
@@ -163,7 +236,7 @@ mod tests {
         let operation = gate.enter().unwrap();
         gate.begin_close();
         drop(operation);
-        gate.close_and_wait_begin().wait();
+        gate.close().wait();
     }
 
     #[test]
@@ -174,7 +247,7 @@ mod tests {
             // permit's final gate access, including its notification tail.
             let permit = unsafe { owner.enter_owned() }.unwrap();
             let worker = std::thread::spawn(move || drop(permit));
-            owner.close_and_wait_begin().wait();
+            owner.close().wait();
             drop(owner);
             worker.join().unwrap();
         }

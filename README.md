@@ -64,7 +64,7 @@ let workers: Vec<_> = (0..4)
     .collect();
 
 // 1. Seal & 2. Drain: refuse new requests and wait for in-flight ones to finish.
-gate.close_and_wait_begin().wait();
+gate.close().wait();
 assert_eq!(gate.active(), 0);
 
 // 3. Tear down: safe to release shared state here.
@@ -181,33 +181,10 @@ assert!(quota.try_acquire().is_ok());
 | `OnceLock<T>` / `Mutex<Option<T>>` | Cannot reclaim ownership through a shared reference (such as a `static`), or serializes every read behind a mutex | `GenerationServiceSlot` initializes lazily, serves reads lock-freely after initialization, and reclaims ownership on `seal` |
 | `tokio_util::task::TaskTracker` | Tracks async tasks inside a Tokio runtime | Tracks synchronous threads and foreign callbacks with no runtime required |
 
-## Module overview
-
-### High-level primitives (start here)
-
-| Module | Purpose |
-| :--- | :--- |
-| [`operation_gate`][mod-op-gate] | One-way gate: admit operations until shutdown, then wait for all to finish |
-| [`drain_gate`][mod-drain-gate] | Reopenable gate with typestate-checked `seal → wait → reopen` control and optional per-thread striping |
-| [`service_slot`][mod-service-slot] | Publish and reclaim a lazy service ([`GenerationServiceSlot`][type-generation]), or hot-swap it atomically ([`ReplaceableServiceSlot`][type-replaceable]) |
-| [`quota`][mod-quota] | Bound the number of outstanding permits |
-| [`panic`][mod-panic] | Catch panics at FFI/module boundaries without running arbitrary payload destructors |
-
-### Low-level primitives & building blocks
-
-| Module | Purpose |
-| :--- | :--- |
-| `rotating_read_domain` | Run a callback after every reader of the previous generation has left (RCU-style grace periods) |
-| `sealable_counter` | Underlying sealable active counter for building custom gates |
-| `published_owner` | Keep a `Box` owner valid while raw pointers to it are published to readers |
-| `rollback` | Automatically undo a multi-step ownership transfer on error or panic |
-| `thread_affine` | Confine state to its owning thread and require a witness to access it |
-| `invariant`, `sync` | Fail-stop checked arithmetic and non-poisoning locks used internally |
-
 ## Caveats & safety contract
 
 - **Never wait on a gate you are currently inside.** Closing a gate or replacing a slot while the same thread still holds a guard will deadlock.
-- **Accounting bugs abort the process.** Counter overflow or releasing without a matching admission calls `invariant::fail_stop` instead of continuing with corrupted state.
+- **Accounting bugs abort the process.** Counter overflow or releasing without a matching admission aborts instead of continuing with corrupted state.
 - **Detached / owned permits are `unsafe`.** APIs like `enter_owned` let a guard outlive a borrow; the caller must keep the gate alive until the guard is released.
 - **Blocking, not async.** Call `wait` from a regular OS thread (or `spawn_blocking`), not directly inside an async task.
 
@@ -220,19 +197,6 @@ Beyond unit tests, `quiescent` checks its concurrency protocols at four layers:
 - **Miri** — pointer, aliasing, and ownership checks under both Stacked Borrows and Tree Borrows.
 - **Typestate fixtures** — compile-fail tests in [`tools/typestate`][typestate] pinning the capability APIs.
 
-## Background & development
-
-`quiescent` was extracted from the [`xlfn`][xlfn] Excel add-in framework, where it guards add-in FFI callbacks, background services, and DLL unload.
-
-Checks are managed via [`just`][just] recipes and a [`uv`][uv]-managed Python environment in `tools/`:
-
-```bash
-just quick   # fmt, Python tooling, panic-boundary audit, typestate, clippy, tests
-just miri    # Miri under Stacked and Tree Borrows
-just verus   # Verus TCB audit and proofs (see verification/verus)
-just check   # quick + docs, cargo-deny, and package build
-```
-
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
@@ -241,7 +205,6 @@ Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT l
 [crates]: https://crates.io/crates/quiescent
 [mod-op-gate]: https://docs.rs/quiescent/latest/quiescent/operation_gate/index.html
 [mod-drain-gate]: https://docs.rs/quiescent/latest/quiescent/drain_gate/index.html
-[mod-service-slot]: https://docs.rs/quiescent/latest/quiescent/service_slot/index.html
 [type-replaceable]: https://docs.rs/quiescent/latest/quiescent/service_slot/struct.ReplaceableServiceSlot.html
 [type-generation]: https://docs.rs/quiescent/latest/quiescent/service_slot/struct.GenerationServiceSlot.html
 [mod-quota]: https://docs.rs/quiescent/latest/quiescent/quota/index.html
@@ -249,6 +212,3 @@ Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT l
 [verus]: verification/verus
 [tcb]: verification/verus/TCB.md
 [typestate]: tools/typestate
-[xlfn]: https://github.com/nakashima-hikaru/xlfn
-[just]: https://github.com/casey/just
-[uv]: https://docs.astral.sh/uv/

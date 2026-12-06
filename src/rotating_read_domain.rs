@@ -258,6 +258,11 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
         observe(queue.len())
     }
 
+    /// Returns the number of owners queued for generation `index` (0 or 1).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is not 0 or 1.
     pub fn queue_len(&self, index: usize) -> usize {
         self.observe_queue_len(index, |len| len)
     }
@@ -269,6 +274,8 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
         Some(observe([first.len(), second.len()]))
     }
 
+    /// Returns the queue lengths of both generations, or `None` if either
+    /// queue lock is currently held.
     pub fn try_queue_lens(&self) -> Option<[usize; 2]> {
         self.try_observe_queue_lengths(|lengths| lengths)
     }
@@ -347,12 +354,55 @@ pub struct RotatingReadPermit<'domain, const N: usize> {
 
 /// An owned RAII admission permit for one read generation.
 ///
-/// This is the escape hatch for owners such as `CallScope` whose type already
-/// has an independent generative lifetime. The domain owner must outlive the
+/// This is the escape hatch for owners whose type already has an independent
+/// generative lifetime and cannot carry the domain borrow. The domain owner must outlive the
 /// permit; the owner hierarchy, rather than shared reference counting, is what
 /// establishes that invariant.
 pub struct RotatingReadOwnedPermit<const N: usize> {
     _permit: crate::drain_gate::DetachedStripedDrainPermit<N>,
+}
+
+impl std::fmt::Display for DomainClosed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("read domain is closed")
+    }
+}
+
+impl std::error::Error for DomainClosed {}
+
+impl<const N: usize> std::fmt::Debug for RotatingReadDomain<N> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RotatingReadDomain")
+            .field("current", &self.current_generation())
+            .field("closed", &self.closed.load(Ordering::Acquire))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<const N: usize, Q: RetirementStorage> std::fmt::Debug for RotatingRetirementDomain<N, Q> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RotatingRetirementDomain")
+            .field("domain", &self.domain)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<const N: usize> std::fmt::Debug for RotatingReadPermit<'_, N> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RotatingReadPermit")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<const N: usize> std::fmt::Debug for RotatingReadOwnedPermit<N> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RotatingReadOwnedPermit")
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]

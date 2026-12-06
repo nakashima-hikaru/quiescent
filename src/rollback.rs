@@ -15,16 +15,19 @@ pub struct RollbackGuard<T: Rollback> {
 }
 
 impl<T: Rollback> RollbackGuard<T> {
+    /// Takes ownership of `value`, rolling it back unless the guard is completed.
     pub fn new(value: T) -> Self {
         Self {
             value: ManuallyDrop::new(value),
         }
     }
 
+    /// Returns a shared reference to the guarded value.
     pub fn get(&self) -> &T {
         &self.value
     }
 
+    /// Returns a mutable reference to the guarded value.
     pub fn get_mut(&mut self) -> &mut T {
         &mut self.value
     }
@@ -45,6 +48,15 @@ impl<T: Rollback> Drop for RollbackGuard<T> {
         // the value again if rollback unwinds.
         let value = unsafe { ManuallyDrop::take(&mut self.value) };
         value.rollback();
+    }
+}
+
+impl<T: Rollback + std::fmt::Debug> std::fmt::Debug for RollbackGuard<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("RollbackGuard")
+            .field(self.get())
+            .finish()
     }
 }
 

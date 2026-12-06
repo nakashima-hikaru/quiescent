@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::sync::{Condvar, Mutex, MutexGuard};
 use crossbeam_utils::CachePadded;
 
-use crate::sealable_counter::{ReleaseOutcome, ReopenError, SealableCounter, Sealed};
+pub use crate::sealable_counter::Sealed;
+use crate::sealable_counter::{ReleaseOutcome, ReopenError, SealableCounter};
 
 mod control;
 mod protocol;
@@ -162,6 +163,7 @@ pub struct DrainGate {
 }
 
 impl DrainGate {
+    /// Creates a gate that admits permits immediately.
     pub const fn new_open() -> Self {
         Self {
             counter: SealableCounter::new_open(),
@@ -170,6 +172,7 @@ impl DrainGate {
         }
     }
 
+    /// Creates a gate that refuses permits until it is reopened through [`DrainGate::control`].
     pub const fn new_sealed() -> Self {
         Self {
             counter: SealableCounter::new_sealed(),
@@ -297,11 +300,15 @@ impl DrainGate {
     }
 
     #[inline]
+    /// Returns the number of currently admitted permits.
+    ///
+    /// The value is a snapshot and may be stale by the time it is observed.
     pub fn active(&self) -> usize {
         self.counter.active()
     }
 
     #[inline]
+    /// Returns whether the gate currently refuses new permits.
     pub fn is_sealed(&self) -> bool {
         self.counter.is_sealed()
     }
@@ -324,6 +331,7 @@ pub struct DrainPermit<'a> {
 }
 
 impl DrainPermit<'_> {
+    /// Releases the permit. Equivalent to dropping it.
     pub fn release(self) {
         drop(self);
     }
@@ -369,6 +377,7 @@ pub struct StripedDrainGate<const N: usize> {
 }
 
 impl<const N: usize> StripedDrainGate<N> {
+    /// Creates a striped gate that admits permits immediately.
     pub const fn new_open() -> Self {
         const { assert!(N > 0, "a striped drain gate requires at least one stripe") };
         Self {
@@ -378,6 +387,7 @@ impl<const N: usize> StripedDrainGate<N> {
         }
     }
 
+    /// Creates a striped gate that refuses permits until it is reopened through [`StripedDrainGate::control`].
     pub const fn new_sealed() -> Self {
         const { assert!(N > 0, "a striped drain gate requires at least one stripe") };
         Self {
@@ -394,6 +404,11 @@ impl<const N: usize> StripedDrainGate<N> {
     }
 
     #[inline]
+    /// Acquires a permit on `stripe`, or returns [`Sealed`] if the gate is sealed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `stripe >= N`.
     pub fn try_enter(&self, stripe: usize) -> Result<StripedDrainPermit<'_, N>, Sealed> {
         self.counter(stripe).try_acquire()?;
         Ok(StripedDrainPermit { gate: self, stripe })
@@ -415,10 +430,12 @@ impl<const N: usize> StripedDrainGate<N> {
         unsafe { DetachedStripedDrainPermit::acquire(self, stripe) }
     }
 
+    /// Claims exclusive management of the gate, blocking while another thread holds it.
     pub fn control(&self) -> StripedGateControl<'_, GateUnknown, N> {
         StripedGateControl::claim(self)
     }
 
+    /// Claims exclusive management of the gate if no other thread holds it.
     pub fn try_control(&self) -> Option<StripedGateControl<'_, GateUnknown, N>> {
         StripedGateControl::try_claim(self)
     }
@@ -578,6 +595,9 @@ impl<const N: usize> StripedDrainGate<N> {
     }
 
     #[inline]
+    /// Returns the number of currently admitted permits across all stripes.
+    ///
+    /// The value is a snapshot and may be stale by the time it is observed.
     pub fn active(&self) -> usize {
         self.counters.iter().fold(0, |active, counter| {
             active
@@ -593,6 +613,7 @@ impl<const N: usize> StripedDrainGate<N> {
     }
 
     #[inline]
+    /// Returns whether every stripe currently refuses new permits.
     pub fn is_sealed(&self) -> bool {
         self.counters.iter().all(|counter| counter.is_sealed())
     }
@@ -600,6 +621,7 @@ impl<const N: usize> StripedDrainGate<N> {
 
 impl<const N: usize> StripedDrainGate<N> {
     #[inline]
+    /// Acquires a permit on `stripe` that borrows a `'static` gate and can be moved freely.
     pub fn try_enter_owned(
         &'static self,
         stripe: usize,
@@ -657,6 +679,7 @@ impl<const N: usize> StripedDrainPermit<'_, N> {
         DetachedStripedDrainPermit::from_admitted(NonNull::from(permit.gate), permit.stripe)
     }
 
+    /// Releases the permit. Equivalent to dropping it.
     pub fn release(self) {
         drop(self);
     }
@@ -798,8 +821,7 @@ mod tests {
         assert!(gate.try_control().is_none());
         let control = control
             .try_drained()
-            .err()
-            .expect("open admission has no stable drain proof");
+            .expect_err("open admission has no stable drain proof");
         let permit = gate.try_enter().unwrap();
         let sealed = control.seal();
         assert!(gate.try_enter().is_err());
@@ -821,7 +843,6 @@ mod tests {
         let drained = gate
             .control()
             .wait_if_sealed()
-            .ok()
             .expect("sealed gate can be drained");
         // The reusable proof keeps the unique management claim, so no second
         // controller can reopen or invalidate it while it remains live.

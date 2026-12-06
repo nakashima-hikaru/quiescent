@@ -13,6 +13,7 @@ mod storage {
 /// cannot expose registered owners through observation or disposal callbacks.
 #[allow(private_bounds, reason = "retirement storage is deliberately sealed")]
 pub trait RetirementStorage: storage::Sealed + Default {
+    /// The owner type queued for retirement.
     type Item;
     #[doc(hidden)]
     fn len(&self) -> usize;
@@ -76,16 +77,28 @@ impl<'queue, Q: RetirementStorage> RetirementRegistration<'queue, Q> {
         Self { queue }
     }
 
+    /// Queues one owner for retirement.
     pub fn append(&mut self, owner: Q::Item) {
         self.queue.append_one(owner);
     }
+    /// Queues every owner in `batch` for retirement.
     pub fn append_batch(&mut self, batch: Q) {
         self.queue.append_owned(batch);
     }
+    /// Returns the number of owners in the queue, including earlier registrations.
     pub fn len(&self) -> usize {
         self.queue.len()
     }
+    /// Returns whether the queue is empty.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+impl<Q: RetirementStorage> std::fmt::Debug for RetirementRegistration<'_, Q> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetirementRegistration")
+            .finish_non_exhaustive()
     }
 }

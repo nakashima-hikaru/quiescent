@@ -35,15 +35,19 @@ pub struct DisposableBatch<'owner, const N: usize, Q: RetirementStorage> {
 }
 
 impl<const N: usize, Q: RetirementStorage> DisposableBatch<'_, N, Q> {
+    /// Returns whether this batch was issued by `owner`.
     pub fn belongs_to(&self, owner: &RotatingRetirementDomain<N, Q>) -> bool {
         std::ptr::eq(self.owner, owner)
     }
+    /// Returns the number of drained owners in the batch.
     pub fn len(&self) -> usize {
         self.records.len()
     }
+    /// Returns whether the batch is empty.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Returns the drained owners so the caller can dispose of them.
     pub fn into_inner(self) -> Q {
         self.records
     }
@@ -56,10 +60,12 @@ pub struct ClosedRetirement<'owner, const N: usize, Q: RetirementStorage> {
 }
 
 impl<const N: usize, Q: RetirementStorage> ClosedRetirement<'_, N, Q> {
+    /// Returns whether this observation was issued by `owner`.
     pub fn belongs_to(&self, owner: &RotatingRetirementDomain<N, Q>) -> bool {
         std::ptr::eq(self.owner, owner)
     }
 
+    /// Takes every owner still queued in the closed domain.
     pub fn take_queues(&self) -> [DisposableBatch<'_, N, Q>; 2] {
         // This terminal receiver retains its issuing domain; no caller can
         // pair a certificate with another queue array.
@@ -96,6 +102,12 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
         ))
     }
 
+    /// Rotates generations only if the current one has no readers, without
+    /// waiting for locks or readers.
+    ///
+    /// Returns `None` if a reader is active or a lock is busy,
+    /// `Some(Ok(batch))` with the owners retired from the drained generation,
+    /// or `Some(Err(DomainClosed))` if the domain is closed.
     pub fn try_quiesce_if_idle(&self) -> Option<Result<DisposableBatch<'_, N, Q>, DomainClosed>> {
         let batch = self.domain.try_quiesce_if_idle_with_publication_barrier(
             |generation| self.queues[generation.index()].try_lock(),
@@ -111,6 +123,14 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
         Some(batch.map(|batch| batch.after_unlock()))
     }
 
+    /// Starts or completes a grace period without waiting for readers.
+    ///
+    /// Unlike [`try_quiesce_if_idle`](Self::try_quiesce_if_idle), this seals
+    /// the current generation even while readers remain, so later readers
+    /// cannot prolong it. Returns `None` while the old readers are still
+    /// active or a lock is busy, `Some(Ok(batch))` with the owners retired from
+    /// the drained generation, or `Some(Err(DomainClosed))` if the domain is
+    /// closed.
     pub fn poll_quiesce(&self) -> Option<Result<DisposableBatch<'_, N, Q>, DomainClosed>> {
         let batch = self.domain.poll_quiesce_with_publication_barrier(
             |generation| self.queues[generation.index()].try_lock(),
@@ -126,6 +146,7 @@ impl<const N: usize, Q: RetirementStorage> RotatingRetirementDomain<N, Q> {
         Some(batch.map(|batch| batch.after_unlock()))
     }
 
+    /// Permanently closes the domain and waits for every reader to leave.
     pub fn seal_and_wait(&self) -> ClosedRetirement<'_, N, Q> {
         ClosedRetirement {
             owner: self,
@@ -139,6 +160,23 @@ impl<const N: usize, Q: RetirementStorage> Drop for RotatingRetirementDomain<N, 
         // The detached-permit owner contract must end before exclusive owner
         // destruction starts. Both guards end before queue field destructors.
         let _closed = self.domain.seal_and_wait();
+    }
+}
+
+impl<const N: usize, Q: RetirementStorage> std::fmt::Debug for DisposableBatch<'_, N, Q> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DisposableBatch")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<const N: usize, Q: RetirementStorage> std::fmt::Debug for ClosedRetirement<'_, N, Q> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ClosedRetirement")
+            .finish_non_exhaustive()
     }
 }
 

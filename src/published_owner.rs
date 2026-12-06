@@ -14,17 +14,25 @@
 use std::ops::Deref;
 use std::ptr::NonNull;
 
+/// Unique owner of a heap allocation whose address may already be published
+/// to non-owning readers.
+///
+/// Unlike `Box<T>`, moving a `PublishedOwner` never asserts unique access to
+/// the allocation, so readers holding the published pointer stay valid until
+/// the owner recovers the `Box` after they have drained.
 pub struct PublishedOwner<T: ?Sized> {
     pointer: NonNull<T>,
 }
 
 impl<T> PublishedOwner<T> {
+    /// Allocates `value` on the heap and takes ownership of it.
     pub fn new(value: T) -> Self {
         Self::from_box(Box::new(value))
     }
 }
 
 impl<T: ?Sized> PublishedOwner<T> {
+    /// Takes ownership of an existing heap allocation.
     pub fn from_box(value: Box<T>) -> Self {
         Self {
             pointer: Box::into_non_null(value),

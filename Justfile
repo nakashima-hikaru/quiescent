@@ -1,6 +1,8 @@
 # Developer and CI command surface. Keep the CI workflow aligned with these recipes.
 
 miri-toolchain := "nightly-2026-09-28"
+# Nightly used for rustdoc JSON by cargo-public-api.
+public-api-toolchain := "nightly-2026-09-28"
 
 default:
     @just --list
@@ -33,6 +35,14 @@ panic-boundaries:
 # Compile valid and invalid callers against private capability typestates.
 typestate:
     uv run --project tools --locked python -B -m quiescent_tools.check_typestate
+
+# Fail when the public API differs from the reviewed snapshot in public-api.txt.
+public-api:
+    cargo +{{public-api-toolchain}} public-api --all-features -sss --color never | diff -u public-api.txt -
+
+# Regenerate the public API snapshot after an intended API change.
+public-api-update:
+    cargo +{{public-api-toolchain}} public-api --all-features -sss --color never > public-api.txt
 
 clippy:
     cargo clippy --all-targets --all-features --locked
@@ -67,4 +77,4 @@ package-check:
 
 quick: fmt python-check panic-boundaries typestate clippy test
 
-check: quick doc deny package-check
+check: quick doc public-api deny package-check

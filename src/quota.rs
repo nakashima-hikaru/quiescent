@@ -11,8 +11,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::invariant::checked_atomic_dec_relaxed;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Returned when every unit of a [`Quota`] is already in use.
 pub struct QuotaExceeded;
 
+/// A non-blocking counting limit on concurrent work.
+///
+/// Each acquired permit holds one unit until it is dropped. Acquisition never
+/// waits: it fails with [`QuotaExceeded`] when the limit is reached.
 pub struct Quota {
     // Capacity accounting only. The owner-lifetime contract, not observing
     // this count reach zero, synchronizes destruction of permit-bearing objects.
@@ -21,6 +26,7 @@ pub struct Quota {
 }
 
 impl Quota {
+    /// Creates a quota that allows at most `limit` permits at once.
     pub const fn new(limit: usize) -> Self {
         Self {
             used: AtomicUsize::new(0),
@@ -57,12 +63,17 @@ impl Quota {
     }
 
     #[inline]
+    /// Returns the number of permits currently held.
+    ///
+    /// This is capacity accounting only and may be stale by the time it is
+    /// observed. It is not a destruction barrier.
     pub fn used(&self) -> usize {
         self.used.load(Ordering::Relaxed)
     }
 }
 
 #[must_use = "retain the permit for the capacity reservation"]
+/// One unit of a [`Quota`], returned when the permit is dropped.
 pub struct QuotaPermit<'quota> {
     quota: &'quota Quota,
 }
@@ -93,6 +104,40 @@ impl Drop for DetachedQuotaPermit {
 unsafe impl Send for DetachedQuotaPermit {}
 // SAFETY: Quota is thread-safe and immutable borrows can be shared across threads.
 unsafe impl Sync for DetachedQuotaPermit {}
+
+impl std::fmt::Display for QuotaExceeded {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("quota limit reached")
+    }
+}
+
+impl std::error::Error for QuotaExceeded {}
+
+impl std::fmt::Debug for Quota {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Quota")
+            .field("used", &self.used())
+            .field("limit", &self.limit)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for QuotaPermit<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("QuotaPermit")
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for DetachedQuotaPermit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DetachedQuotaPermit")
+            .finish_non_exhaustive()
+    }
+}
 
 #[cfg(test)]
 mod tests {

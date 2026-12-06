@@ -21,24 +21,38 @@ use std::thread::{self, ThreadId};
 use crate::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+/// Returned when a [`ThreadAffineSlot`] operation is refused.
 pub enum ThreadAffineError {
+    /// The slot is bound to a different thread.
     WrongThread,
+    /// The slot is not bound to any thread.
     Unbound,
+    /// The access witness belongs to a different slot or an earlier binding.
     StaleAccess,
+    /// No value is installed for this slot on the current thread.
     MissingValue,
+    /// The installed value does not have the expected type.
     TypeMismatch,
+    /// A value is already installed for this slot on the current thread.
     Occupied,
+    /// The slot is already being accessed or modified on this thread.
     ReentrantAccess,
+    /// Thread-local storage is unavailable, for example during thread exit.
     TlsUnavailable,
 }
 
 #[derive(Debug)]
+/// Returned when a value cannot be installed; gives the value back.
 pub struct ThreadAffineInstallError<T> {
+    /// The value that was not installed.
     pub value: T,
+    /// Why installation failed.
     pub reason: ThreadAffineError,
 }
 
 impl<T> ThreadAffineInstallError<T> {
+    /// Returns the value that was not installed and the reason.
     pub fn into_parts(self) -> (T, ThreadAffineError) {
         (self.value, self.reason)
     }
@@ -55,11 +69,11 @@ struct ThreadAffineEntry {
 impl Drop for ThreadAffineEntry {
     #[allow(
         clippy::mem_forget,
-        reason = "TLS destruction is not an unload proof; leaking is safer than running add-in destruction"
+        reason = "TLS destruction is not an unload proof; leaking is safer than running payload destructors"
     )]
     fn drop(&mut self) {
         // TLS destruction is not an unload proof. A failed or abandoned
-        // lifecycle binding must never run add-in code from a thread-local
+        // lifecycle binding must never run payload code from a thread-local
         // destructor after the module boundary has become uncertain.
         if let Some(value) = self.value.take() {
             std::mem::forget(value);
@@ -110,6 +124,11 @@ struct AffinityControl {
 }
 
 /// A cross-thread-safe root for one thread-affine payload type.
+///
+/// The value lives in thread-local storage of the bound thread. A value still
+/// installed when that thread exits is leaked rather than dropped, because a
+/// thread-local destructor may run after the code that owns the value has been
+/// unloaded.
 pub struct ThreadAffineSlot<T: 'static> {
     id: OnceLock<ThreadAffineSlotId>,
     affinity: Mutex<AffinityControl>,
@@ -126,6 +145,7 @@ pub struct ThreadAffineAccess<'slot, T: 'static> {
 }
 
 impl<T: 'static> ThreadAffineSlot<T> {
+    /// Creates a slot that is not yet bound to any thread.
     pub const fn new() -> Self {
         Self {
             id: OnceLock::new(),
@@ -142,6 +162,10 @@ impl<T: 'static> ThreadAffineSlot<T> {
         *self.id.get_or_init(allocate_slot_id)
     }
 
+    /// Binds the slot to the current thread, or confirms the existing binding,
+    /// and returns an access witness for it.
+    ///
+    /// Fails with [`ThreadAffineError::WrongThread`] if another thread owns the binding.
     pub fn bind_current(&self) -> Result<ThreadAffineAccess<'_, T>, ThreadAffineError> {
         self.bind_current_with_origin().map(|(access, _)| access)
     }
@@ -191,6 +215,7 @@ impl<T: 'static> ThreadAffineSlot<T> {
         }
     }
 
+    /// Runs `operation` on the value installed for this slot on the current thread.
     pub fn with_mut<R>(
         &self,
         access: &ThreadAffineAccess<'_, T>,
@@ -214,6 +239,7 @@ impl<T: 'static> ThreadAffineSlot<T> {
         })
     }
 
+    /// Returns whether a value is installed for this slot on the current thread.
     pub fn has_value(&self, access: &ThreadAffineAccess<'_, T>) -> Result<bool, ThreadAffineError> {
         self.verify_access(access)?;
         let slot_id = self.id();
@@ -289,6 +315,55 @@ pub use binding::{
     BindingEmpty, BindingInstallError, BindingOccupied, BindingReleased, BindingState,
     BindingTransitionError, BindingTxn,
 };
+
+impl std::fmt::Display for ThreadAffineError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::WrongThread => "slot is bound to a different thread",
+            Self::Unbound => "slot is not bound to a thread",
+            Self::StaleAccess => "access witness belongs to an earlier binding",
+            Self::MissingValue => "no value is installed",
+            Self::TypeMismatch => "installed value has an unexpected type",
+            Self::Occupied => "a value is already installed",
+            Self::ReentrantAccess => "slot is already being accessed on this thread",
+            Self::TlsUnavailable => "thread-local storage is unavailable",
+        })
+    }
+}
+
+impl std::error::Error for ThreadAffineError {}
+
+impl<T> std::fmt::Display for ThreadAffineInstallError<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "failed to install thread-affine value: {}",
+            self.reason
+        )
+    }
+}
+
+impl<T: std::fmt::Debug> std::error::Error for ThreadAffineInstallError<T> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.reason)
+    }
+}
+
+impl<T: 'static> std::fmt::Debug for ThreadAffineSlot<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ThreadAffineSlot")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: 'static> std::fmt::Debug for ThreadAffineAccess<'_, T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ThreadAffineAccess")
+            .finish_non_exhaustive()
+    }
+}
 
 #[cfg(test)]
 mod tests {

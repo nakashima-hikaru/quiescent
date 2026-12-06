@@ -1,6 +1,13 @@
 //! A fail-stop active counter that can be sealed and reopened after draining.
 
-pub mod transitions;
+// The transition kernel is included verbatim by the Verus proofs, which use
+// its `pub` items and its 32/64-bit instantiations; keep the source unchanged.
+#[allow(
+    unreachable_pub,
+    dead_code,
+    reason = "shared verbatim with the Verus proofs, which instantiate every width"
+)]
+pub(crate) mod transitions;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use transitions::idle_seal_logic;
@@ -13,9 +20,9 @@ pub struct Sealed;
 
 /// Reopening is only valid for a sealed, idle counter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReopenError;
+pub(crate) struct ReopenError;
 
-pub use transitions::ReleaseOutcome;
+pub(crate) use transitions::ReleaseOutcome;
 
 /// A bounded active counter with sealed and drain-notification bits.
 ///
@@ -26,7 +33,7 @@ pub(crate) struct SealableCounter {
     state: AtomicUsize,
 }
 
-pub const SEALED_BIT: usize = 1_usize << (usize::BITS - 1);
+pub(crate) const SEALED_BIT: usize = 1_usize << (usize::BITS - 1);
 const WAITING_BIT: usize = SEALED_BIT >> 1;
 const ACTIVE_COUNT_MASK: usize = WAITING_BIT - 1;
 
@@ -310,6 +317,14 @@ pub(crate) mod loom_support {
         }
     }
 }
+
+impl std::fmt::Display for Sealed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("sealed: no new admissions are accepted")
+    }
+}
+
+impl std::error::Error for Sealed {}
 
 #[cfg(test)]
 mod tests {
