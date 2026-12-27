@@ -24,7 +24,7 @@
 //! # Crate features
 //!
 //! - `smallvec`: implements [`rotating_read_domain::RetirementStorage`] for
-//!   `smallvec::SmallVec` (opt-in public dependency on `smallvec` 1.x).
+//!   `smallvec::SmallVec` (opt-in public dependency on `smallvec` 2.x).
 //!
 //! The crate has no platform-specific dependencies. It was extracted from the
 //! [`xlfn`](https://crates.io/crates/xlfn) Excel add-in framework. Several

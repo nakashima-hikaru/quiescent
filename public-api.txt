@@ -317,8 +317,8 @@ impl<Q: quiescent::rotating_read_domain::RetirementStorage, const N: usize> core
 pub fn quiescent::rotating_read_domain::RotatingRetirementDomain<Q, N>::drop(&mut self)
 pub trait quiescent::rotating_read_domain::RetirementStorage: quiescent::rotating_read_domain::retirement::storage::Sealed + core::default::Default
 pub type quiescent::rotating_read_domain::RetirementStorage::Item
-impl<A: smallvec::Array> quiescent::rotating_read_domain::RetirementStorage for smallvec::SmallVec<A>
-pub type smallvec::SmallVec<A>::Item = <A as smallvec::Array>::Item
+impl<T, const N: usize> quiescent::rotating_read_domain::RetirementStorage for smallvec::SmallVec<T, N>
+pub type smallvec::SmallVec<T, N>::Item = T
 impl<T> quiescent::rotating_read_domain::RetirementStorage for alloc::vec::Vec<T>
 pub type alloc::vec::Vec<T>::Item = T
 pub mod quiescent::service_slot

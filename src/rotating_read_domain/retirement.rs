@@ -6,7 +6,7 @@ mod storage {
     pub trait Sealed {}
     impl<T> Sealed for Vec<T> {}
     #[cfg(feature = "smallvec")]
-    impl<A: smallvec::Array> Sealed for smallvec::SmallVec<A> {}
+    impl<T, const N: usize> Sealed for smallvec::SmallVec<T, N> {}
 }
 
 /// Audited queue storage. Only the built-in vector implementations can satisfy
@@ -50,12 +50,12 @@ impl<T> RetirementStorage for Vec<T> {
 }
 
 #[cfg(feature = "smallvec")]
-impl<A: smallvec::Array> RetirementStorage for smallvec::SmallVec<A> {
-    type Item = A::Item;
+impl<T, const N: usize> RetirementStorage for smallvec::SmallVec<T, N> {
+    type Item = T;
     fn len(&self) -> usize {
         self.len()
     }
-    fn append_one(&mut self, owner: A::Item) {
+    fn append_one(&mut self, owner: T) {
         let owner = ManuallyDrop::new(owner);
         self.reserve(1);
         super::queue::append_retired!(self, ManuallyDrop::into_inner(owner));

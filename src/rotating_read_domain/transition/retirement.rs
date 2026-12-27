@@ -340,9 +340,9 @@ mod tests {
     #[cfg(feature = "smallvec")]
     #[test]
     fn miri_small_retirement_batches_keep_inline_storage() {
-        let domain = RotatingRetirementDomain::<smallvec::SmallVec<[usize; 4]>, 1>::new();
+        let domain = RotatingRetirementDomain::<smallvec::SmallVec<usize, 4>, 1>::new();
         domain.register_retired(|_, mut registration| {
-            registration.append_batch(smallvec::smallvec![1, 2, 3])
+            registration.append_batch(smallvec::SmallVec::from([1, 2, 3]))
         });
         let (pending, current) = domain.quiesce().unwrap();
         assert!(pending.is_none());

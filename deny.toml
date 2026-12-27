@@ -17,6 +17,9 @@ allow = [
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+skip = [
+    { crate = "smallvec@1.16.6", reason = "Required transitively by parking_lot_core and tracing-subscriber (via loom) while quiescent uses smallvec 2.0 directly." },
+]
 
 [sources]
 unknown-registry = "deny"
